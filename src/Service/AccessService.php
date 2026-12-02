@@ -23,8 +23,10 @@ use CirclicalUser\Provider\UserPermissionProviderInterface;
 use CirclicalUser\Provider\UserProviderInterface;
 use Exception;
 
+use function array_filter;
 use function array_key_exists;
 use function array_unique;
+use function array_values;
 use function in_array;
 use function is_array;
 use function is_string;
@@ -146,18 +148,25 @@ class AccessService
             return true;
         }
 
-        foreach ($requiredRoles as $role) {
-            if ($this->hasRoleWithName($role)) {
-                return true;
-            }
-        }
-
-        return false;
+        return $this->hasAnyRoleWithName($requiredRoles);
     }
 
     /**
      * Similar to controller access, see if the config array grants the current user (or guest) access to a specific
      * action on a given controller.
+     *
+     * Superadmins pass every guard.  For everyone else, an action guard takes one of three shapes:
+     *
+     * - `[]` marks the action as public.
+     * - A list of role names, e.g. `['admin', 'editor']`, replaces the controller's 'default' roles for that action;
+     *   holding any one of them (hierarchically) is enough.
+     * - A permission guard, `[GUARD_RESOURCE => ..., GUARD_ACTION => ...]`, defers to isAllowed().  Unless the guard
+     *   sets GUARD_ROLE itself, the controller's 'default' roles are inherited, and the user must satisfy BOTH the
+     *   role requirement AND the permission.
+     *
+     * An action with no guard of its own falls back to the controller-level rules.
+     *
+     * @see AccessService::resolvePermissionGuardRoles()
      */
     public function canAccessAction(string $controllerName, string $action): bool
     {
@@ -165,33 +174,75 @@ class AccessService
             return true;
         }
 
-        if (isset($this->actions[$controllerName][$action])) {
-            if (!$this->actions[$controllerName][$action]) {
-                return true;
-            }
-
-            $actionConfiguration = $this->actions[$controllerName][$action];
-
-            if (is_array($actionConfiguration) && array_key_exists(self::GUARD_RESOURCE, $actionConfiguration) && array_key_exists(self::GUARD_ACTION, $actionConfiguration)) {
-                if (!empty($actionConfiguration[self::GUARD_ROLE])) {
-                    if (!$this->hasRoleWithName($actionConfiguration[self::GUARD_ROLE])) {
-                        return false;
-                    }
-                }
-
-                return $this->isAllowed($actionConfiguration[self::GUARD_RESOURCE], $actionConfiguration[self::GUARD_ACTION]);
-            }
-
-            foreach ($this->actions[$controllerName][$action] as $role) {
-                if ($this->hasRoleWithName($role)) {
-                    return true;
-                }
-            }
-
-            return false;
+        if (!isset($this->actions[$controllerName][$action])) {
+            return $this->canAccessController($controllerName);
         }
 
-        return $this->canAccessController($controllerName);
+        $actionConfiguration = $this->actions[$controllerName][$action];
+
+        if (!$actionConfiguration) {
+            return true;
+        }
+
+        if ($this->isPermissionGuard($actionConfiguration)) {
+            $requiredRoles = $this->resolvePermissionGuardRoles($controllerName, $actionConfiguration);
+            if ($requiredRoles && !$this->hasAnyRoleWithName($requiredRoles)) {
+                return false;
+            }
+
+            return $this->isAllowed($actionConfiguration[self::GUARD_RESOURCE], $actionConfiguration[self::GUARD_ACTION]);
+        }
+
+        return $this->hasAnyRoleWithName($actionConfiguration);
+    }
+
+    /**
+     * A permission guard names a resource and an action to hand to isAllowed(), instead of listing roles.
+     */
+    private function isPermissionGuard(array $actionConfiguration): bool
+    {
+        return array_key_exists(self::GUARD_RESOURCE, $actionConfiguration)
+            && array_key_exists(self::GUARD_ACTION, $actionConfiguration);
+    }
+
+    /**
+     * Work out which roles a permission guard demands, over and above the permission itself.
+     *
+     * - GUARD_ROLE present: its value is authoritative, whether a single role name or a list of them.  An explicitly
+     *   empty value (`[]`, `null`, `''`) waives the role requirement, so only the permission is checked.
+     * - GUARD_ROLE absent: the controller's 'default' roles are inherited.  A controller that declares no 'default'
+     *   imposes no role requirement.
+     *
+     * "Absent" and "explicitly empty" are deliberately different.  Inheriting by default means a controller that
+     * defaults to 'admin' cannot be bypassed by an action guard that forgot to repeat the role, e.g. a demoted
+     * administrator who kept an individual permission is still turned away.  Setting GUARD_ROLE to an empty value is
+     * the opt-in for a permission-only action.
+     *
+     * @return string[]
+     */
+    private function resolvePermissionGuardRoles(string $controllerName, array $actionConfiguration): array
+    {
+        if (array_key_exists(self::GUARD_ROLE, $actionConfiguration)) {
+            return array_values(array_filter((array) $actionConfiguration[self::GUARD_ROLE]));
+        }
+
+        return $this->controllerDefaults[$controllerName] ?? [];
+    }
+
+    /**
+     * True if the current user holds any one of the given roles, taking the role hierarchy into account.
+     *
+     * @param string[] $roles
+     */
+    private function hasAnyRoleWithName(array $roles): bool
+    {
+        foreach ($roles as $role) {
+            if ($this->hasRoleWithName($role)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

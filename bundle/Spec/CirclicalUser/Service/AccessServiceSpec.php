@@ -28,6 +28,8 @@ class AccessServiceSpec extends ObjectBehavior
 {
     private $superAdminRole;
 
+    private $guardConfiguration;
+
     function let(
         RoleProviderInterface $roleMapper,
         GroupPermissionProviderInterface $groupRules,
@@ -45,7 +47,11 @@ class AccessServiceSpec extends ObjectBehavior
         GroupPermissionInterface $groupActionRule,
         UserMapper $userMapper,
         User $someObject,
-        User $superAdmin
+        User $superAdmin,
+        User $otherAdmin,
+        User $owner,
+        User $auditor,
+        UserPermissionInterface $exportPermission
     ) {
         $userRole = new Role('user', null);
         $userRole->setId(1);
@@ -55,6 +61,13 @@ class AccessServiceSpec extends ObjectBehavior
 
         $this->superAdminRole = new Role('superadmin', null);
         $this->superAdminRole->setId(3);
+
+        $auditorRole = new Role('auditor', null);
+        $auditorRole->setId(4);
+
+        // 'owner' sits above 'admin' in the hierarchy, so it inherits everything 'admin' can do
+        $ownerRole = new Role('owner', $adminRole);
+        $ownerRole->setId(5);
 
         $roleMapper->getAllRoles()->willReturn([$userRole, $adminRole]);
         $roleMapper->getRoleWithName(Argument::any())->willReturn(null);
@@ -124,6 +137,16 @@ class AccessServiceSpec extends ObjectBehavior
         $userRule4->can(Argument::type('string'))->willReturn(false);
         $userRule4->can('save')->willReturn(true);
 
+        /*
+         * Export permission: an individual, user-level grant to 'export_user_lists' on 'reports'.  Handed to several
+         * users below, so that role (not permission) is the only thing separating them.
+         */
+        $exportPermission->getActions()->willReturn(['export_user_lists']);
+        $exportPermission->getResourceClass()->willReturn('string');
+        $exportPermission->getResourceId()->willReturn('reports');
+        $exportPermission->can(Argument::type('string'))->willReturn(false);
+        $exportPermission->can('export_user_lists')->willReturn(true);
+
         $resourceObject->getClass()->willReturn("ResourceObject");
         $resourceObject->getId()->willReturn("1234");
 
@@ -143,11 +166,18 @@ class AccessServiceSpec extends ObjectBehavior
         $userRules->getResourceUserPermission($resourceObject, $user)->willReturn($userRule3);
 //        $userRules->update(Argument::any())->willReturn(null);
 
+        // the plain user, the admin, the owner and the auditor all hold the export permission; $otherAdmin does not
+        $userRules->getUserPermission('reports', $user)->willReturn($exportPermission);
+        $userRules->getUserPermission('reports', $admin)->willReturn($exportPermission);
+        $userRules->getUserPermission('reports', $owner)->willReturn($exportPermission);
+        $userRules->getUserPermission('reports', $auditor)->willReturn($exportPermission);
+
         // to test a case, where a user implementation returns complete garbage
         $userRules->getUserPermission('badresult', $user)->willReturn($someObject);
 
         $groupRules->getPermissions('beer')->willReturn([$rule1, $rule2, $rule3]);
         $groupRules->getPermissions('complex')->willReturn([]);
+        $groupRules->getPermissions('reports')->willReturn([]);
         $groupRules->getResourcePermissions($resourceObject)->willReturn([$groupActionRule]);
         $groupRules->getResourcePermissionsByClass('ResourceObject')->willReturn([$groupActionRule]);
 
@@ -196,10 +226,52 @@ class AccessServiceSpec extends ObjectBehavior
                             ],
                         ],
                     ],
+                    'Admin\Controller\ReportController' => [
+                        'default' => ['admin'],
+                        'actions' => [
+                            // no GUARD_ROLE: inherits the 'admin' default AND requires the permission
+                            'download' => [
+                                AccessService::GUARD_ACTION => 'export_user_lists',
+                                AccessService::GUARD_RESOURCE => 'reports',
+                            ],
+                            // explicit override: any 'user' holding the permission may preview
+                            'preview' => [
+                                AccessService::GUARD_ROLE => 'user',
+                                AccessService::GUARD_ACTION => 'export_user_lists',
+                                AccessService::GUARD_RESOURCE => 'reports',
+                            ],
+                            // explicitly empty GUARD_ROLE: permission only, no role requirement at all
+                            'share' => [
+                                AccessService::GUARD_ROLE => [],
+                                AccessService::GUARD_ACTION => 'export_user_lists',
+                                AccessService::GUARD_RESOURCE => 'reports',
+                            ],
+                            // public, despite the controller default
+                            'help' => [],
+                        ],
+                    ],
+                    'Admin\Controller\AuditController' => [
+                        'default' => ['admin', 'auditor'],
+                        'actions' => [
+                            'download' => [
+                                AccessService::GUARD_ACTION => 'export_user_lists',
+                                AccessService::GUARD_RESOURCE => 'reports',
+                            ],
+                        ],
+                    ],
+                    'Admin\Controller\NoDefaultController' => [
+                        'actions' => [
+                            'download' => [
+                                AccessService::GUARD_ACTION => 'export_user_lists',
+                                AccessService::GUARD_RESOURCE => 'reports',
+                            ],
+                        ],
+                    ],
                 ],
             ],
         ];
 
+        $this->guardConfiguration = $config;
         $this->beConstructedWith($config, $roleMapper, $groupRules, $userRules, $userMapper, null);
 
         $user->getId()->willReturn(100);
@@ -212,6 +284,17 @@ class AccessServiceSpec extends ObjectBehavior
         $superAdmin->getId()->willReturn(102);
         $superAdmin->getRoles()->willReturn([$this->superAdminRole, $userRole]);
         $superAdmin->hasRole($this->superAdminRole)->willReturn(true);
+
+        // a second admin, who has NOT been granted the export permission
+        $otherAdmin->getId()->willReturn(103);
+        $otherAdmin->getRoles()->willReturn([$adminRole]);
+
+        // holds a role that descends from 'admin'
+        $owner->getId()->willReturn(104);
+        $owner->getRoles()->willReturn([$ownerRole]);
+
+        $auditor->getId()->willReturn(105);
+        $auditor->getRoles()->willReturn([$auditorRole]);
     }
 
     function it_is_initializable()
@@ -426,6 +509,134 @@ class AccessServiceSpec extends ObjectBehavior
     function it_supports_overriding_default_roles(User $user)
     {
         $this->canAccessAction('Admin\Controller\ComplexController', 'delete')->shouldBe(false);
+    }
+
+    /**
+     * Controller-default role inheritance for permission guards
+     *
+     * ReportController defaults to 'admin'.  Its 'download' action is guarded by a permission (GUARD_RESOURCE +
+     * GUARD_ACTION) with no GUARD_ROLE of its own, so it must inherit the 'admin' requirement rather than bypass it.
+     */
+
+    /**
+     * Regression: a demoted administrator who kept the individual export permission must still be turned away,
+     * because the controller demands 'admin' and the action guard did not say otherwise.
+     */
+    function it_denies_permission_guarded_actions_to_non_admins_who_hold_the_permission(User $user)
+    {
+        $this->setUser($user);
+        $this->isAllowed('reports', 'export_user_lists')->shouldBe(true);
+        $this->canAccessAction('Admin\Controller\ReportController', 'download')->shouldBe(false);
+    }
+
+    function it_permits_permission_guarded_actions_to_admins_who_hold_the_permission(User $admin)
+    {
+        $this->setUser($admin);
+        $this->canAccessAction('Admin\Controller\ReportController', 'download')->shouldBe(true);
+    }
+
+    /**
+     * The inherited role is necessary, but not sufficient: the permission is still required.
+     */
+    function it_denies_permission_guarded_actions_to_admins_without_the_permission(User $otherAdmin)
+    {
+        $this->setUser($otherAdmin);
+        $this->hasRoleWithName('admin')->shouldBe(true);
+        $this->isAllowed('reports', 'export_user_lists')->shouldBe(false);
+        $this->canAccessAction('Admin\Controller\ReportController', 'download')->shouldBe(false);
+    }
+
+    function it_denies_permission_guarded_actions_to_guests_when_roles_are_inherited()
+    {
+        $this->canAccessAction('Admin\Controller\ReportController', 'download')->shouldBe(false);
+    }
+
+    /**
+     * Superadmins are exempt from both the inherited role and the permission.
+     */
+    function it_permits_permission_guarded_actions_to_super_admins(
+        RoleProviderInterface $roleMapper,
+        GroupPermissionProviderInterface $groupRules,
+        UserPermissionProviderInterface $userRules,
+        UserMapper $userMapper,
+        User $superAdmin
+    ) {
+        $this->beConstructedWith($this->guardConfiguration, $roleMapper, $groupRules, $userRules, $userMapper, $this->superAdminRole);
+
+        $this->setUser($superAdmin);
+        $this->canAccessAction('Admin\Controller\ReportController', 'download')->shouldBe(true);
+    }
+
+    /**
+     * The role hierarchy applies to the inherited requirement: 'owner' descends from 'admin', so it qualifies.
+     */
+    function it_honours_the_role_hierarchy_for_inherited_controller_roles(User $owner)
+    {
+        $this->setUser($owner);
+        $this->canAccessAction('Admin\Controller\ReportController', 'download')->shouldBe(true);
+    }
+
+    /**
+     * A controller default listing several roles is an OR: any one of them satisfies the inherited requirement.
+     */
+    function it_accepts_any_one_of_several_inherited_controller_roles(User $auditor)
+    {
+        $this->setUser($auditor);
+        $this->canAccessAction('Admin\Controller\AuditController', 'download')->shouldBe(true);
+    }
+
+    function it_denies_when_none_of_several_inherited_controller_roles_match(User $user)
+    {
+        $this->setUser($user);
+        $this->canAccessAction('Admin\Controller\AuditController', 'download')->shouldBe(false);
+    }
+
+    /**
+     * With no controller 'default' there is nothing to inherit, so the permission alone decides, as before.
+     */
+    function it_checks_only_the_permission_when_the_controller_declares_no_default(User $user)
+    {
+        $this->setUser($user);
+        $this->canAccessAction('Admin\Controller\NoDefaultController', 'download')->shouldBe(true);
+    }
+
+    /**
+     * An explicit GUARD_ROLE replaces the inherited requirement, here loosening 'admin' to 'user'.
+     */
+    function it_lets_an_explicit_guard_role_override_the_inherited_controller_role(User $user)
+    {
+        $this->setUser($user);
+        $this->canAccessAction('Admin\Controller\ReportController', 'preview')->shouldBe(true);
+    }
+
+    function it_still_requires_the_permission_when_the_guard_role_is_overridden(User $otherAdmin)
+    {
+        $this->setUser($otherAdmin);
+        $this->canAccessAction('Admin\Controller\ReportController', 'preview')->shouldBe(false);
+    }
+
+    /**
+     * ...and here tightening 'user' to 'admin': the permission alone is not enough to get past the override.
+     */
+    function it_denies_users_with_the_permission_when_an_explicit_guard_role_tightens_access(User $user)
+    {
+        $this->setUser($user);
+        $this->isAllowed('complex', 'save')->shouldBe(true);
+        $this->canAccessAction('Admin\Controller\ComplexController', 'delete')->shouldBe(false);
+    }
+
+    /**
+     * An explicitly empty GUARD_ROLE is not an absent one: it opts out of the controller default entirely.
+     */
+    function it_treats_an_explicitly_empty_guard_role_as_permission_only(User $user)
+    {
+        $this->setUser($user);
+        $this->canAccessAction('Admin\Controller\ReportController', 'share')->shouldBe(true);
+    }
+
+    function it_keeps_public_actions_public_on_role_restricted_controllers()
+    {
+        $this->canAccessAction('Admin\Controller\ReportController', 'help')->shouldBe(true);
     }
 
 

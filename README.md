@@ -140,12 +140,18 @@ Configuring guards is very simple. Your module's config would look like so:
                                 'default' => ['user'],
                                 'actions' => [  // action-level guards
                                     'save' => [
-                                        AccessService::GUARD_ACTION => 'save',      // you can lean on action/resource rules as well
-                                        AccessService::GUARD_RESOURCE => 'complex', // which call 'isAllowed' on AccessService
+                                        AccessService::GUARD_ACTION => 'save',      // you can lean on action/resource rules as well,
+                                        AccessService::GUARD_RESOURCE => 'complex', // which call 'isAllowed' on AccessService. With no
+                                                                                    // GUARD_ROLE, the 'default' roles above are inherited
                                     ],
                                     'delete' => [
                                         AccessService::GUARD_ROLE => 'admin',       // it is also possible to override the role requirement
                                         AccessService::GUARD_ACTION => 'save',
+                                        AccessService::GUARD_RESOURCE => 'complex',
+                                    ],
+                                    'export' => [
+                                        AccessService::GUARD_ROLE => [],            // ...or to waive it, so only the permission is checked
+                                        AccessService::GUARD_ACTION => 'export',
                                         AccessService::GUARD_RESOURCE => 'complex',
                                     ],
                                 ],
@@ -156,6 +162,21 @@ Configuring guards is very simple. Your module's config would look like so:
             ],
         ],
      ];   
+
+### How action guards are resolved
+
+Superadmins (see `superadmin` in the config) pass every guard. For everyone else, `canAccessAction()` works like this:
+
+* An action with **no guard of its own** falls back to the controller's `default` roles.
+* An action guarded with **`[]`** is public, whatever the controller's `default` says.
+* An action guarded with a **list of role names**, e.g. `['user']`, *replaces* the controller's `default` for that action. Holding any one of the listed roles is enough, and roles are hierarchical, so a role that descends from a listed role qualifies too.
+* An action guarded with **`GUARD_RESOURCE` and `GUARD_ACTION`** is a *permission guard*: the permission is checked with `isAllowed($resource, $action)`, so both group and user permissions count. The roles it demands on top of that permission depend on `GUARD_ROLE`:
+  * **`GUARD_ROLE` absent**: the controller's `default` roles are **inherited**, and the user must hold one of them **and** have the permission. In the example above, `save` requires the `user` role *and* permission to `save` `complex`.
+  * **`GUARD_ROLE` set** to a role name, or a list of role names: that requirement replaces the controller's `default`, and the permission is still required. This is how `delete` above demands `admin` on a controller that otherwise admits `user`.
+  * **`GUARD_ROLE` explicitly empty** (`[]`, `null` or `''`): no role is required at all, only the permission. Use this to open a single action to anyone who has been granted the permission, on a controller that is otherwise role-restricted, as `export` does above.
+  * If the controller declares **no `default`**, there is nothing to inherit, and the permission alone decides.
+
+Inheriting the controller's `default` matters whenever permissions outlive roles. Take a reports controller that defaults to `admin`, with a `download` action guarded by the `export_user_lists` permission and no `GUARD_ROLE`. If an administrator is demoted but keeps that individual permission, the inherited `admin` requirement still keeps them out of `download`. Were the action guard evaluated on its own, they would slip through.
 
 If you are defining access for [middleware route definitions](https://docs.zendframework.com/zend-mvc/middleware/#mapping-routes-to-middleware), then you don't need to configure the 'actions' section above. Further, the Module is then ignored, so you can place your middleware handler's class in any
 module; example:
