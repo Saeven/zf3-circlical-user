@@ -36,7 +36,7 @@ class AccessServiceFactorySpec extends ObjectBehavior
                 'user' => [
                     'providers' => [
                         'role' => RoleMapper::class,
-                        'rule' => [
+                        'rules' => [
                             'group' => GroupPermissionProviderInterface::class,
                             'user' => UserPermissionProviderInterface::class,
                         ],
@@ -93,7 +93,7 @@ class AccessServiceFactorySpec extends ObjectBehavior
                 'user' => [
                     'providers' => [
                         'role' => RoleMapper::class,
-                        'rule' => [
+                        'rules' => [
                             'group' => GroupPermissionProviderInterface::class,
                             'user' => UserPermissionProviderInterface::class,
                         ],
@@ -150,7 +150,7 @@ class AccessServiceFactorySpec extends ObjectBehavior
                 'user' => [
                     'providers' => [
                         'role' => RoleMapper::class,
-                        'rule' => [
+                        'rules' => [
                             'group' => GroupPermissionProviderInterface::class,
                             'user' => UserPermissionProviderInterface::class,
                         ],
@@ -203,7 +203,7 @@ class AccessServiceFactorySpec extends ObjectBehavior
 
                     'providers' => [
                         'role' => RoleMapper::class,
-                        'rule' => [
+                        'rules' => [
                             'group' => GroupPermissionProviderInterface::class,
                             'user' => UserPermissionProviderInterface::class,
                         ],
@@ -268,7 +268,7 @@ class AccessServiceFactorySpec extends ObjectBehavior
 
                     'providers' => [
                         'role' => RoleMapper::class,
-                        'rule' => [
+                        'rules' => [
                             'group' => GroupPermissionProviderInterface::class,
                             'user' => UserPermissionProviderInterface::class,
                         ],
@@ -332,7 +332,7 @@ class AccessServiceFactorySpec extends ObjectBehavior
 
                     'providers' => [
                         'role' => RoleMapper::class,
-                        'rule' => [
+                        'rules' => [
                             'group' => GroupPermissionProviderInterface::class,
                             'user' => UserPermissionProviderInterface::class,
                         ],

@@ -34,9 +34,8 @@ class AccessServiceFactory implements FactoryInterface
 
         /** @var RoleProviderInterface $roleProvider */
         $roleProvider = $container->get($roleProviderClass);
-        // 'rules' is the documented key; 'rule' is still honoured for configurations that relied on it
-        $groupRuleProviderClass = $userConfig['providers']['rules']['group'] ?? $userConfig['providers']['rule']['group'] ?? GroupPermissionMapper::class;
-        $userRuleProviderClass = $userConfig['providers']['rules']['user'] ?? $userConfig['providers']['rule']['user'] ?? UserPermissionMapper::class;
+        $groupRuleProviderClass = $userConfig['providers']['rules']['group'] ?? GroupPermissionMapper::class;
+        $userRuleProviderClass = $userConfig['providers']['rules']['user'] ?? UserPermissionMapper::class;
 
         $superAdminRole = null;
         if (!empty($userConfig['access']['superadmin']['role_name'])) {
