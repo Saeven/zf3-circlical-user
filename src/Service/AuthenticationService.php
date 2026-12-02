@@ -302,7 +302,7 @@ class AuthenticationService
         $systemKey = new EncryptionKey($this->systemEncryptionKey);
         $sessionKey = new HiddenString($authentication->getRawSessionKey());
         $userKey = new EncryptionKey($sessionKey);
-        $hashCookieName = hash_hmac('sha256', $sessionKey->getString() . $authentication->getUsername(), (string) $systemKey);
+        $hashCookieName = hash_hmac('sha256', $sessionKey->getString() . $authentication->getUsername(), $systemKey->getRawKeyMaterial());
         $userTuple = base64_encode(Crypto::encrypt(new HiddenString($authentication->getUserId() . ':' . $hashCookieName), $systemKey));
         $hashCookieContents = base64_encode(Crypto::encrypt(new HiddenString(time() . ':' . $authentication->getUserId() . ':' . $authentication->getUsername()), $userKey));
 
@@ -331,7 +331,7 @@ class AuthenticationService
         //
         $this->setCookie(
             self::COOKIE_VERIFY_A,
-            hash_hmac('sha256', $userTuple, (string) $systemKey),
+            hash_hmac('sha256', $userTuple, $systemKey->getRawKeyMaterial()),
             $expiry
         );
 
@@ -340,7 +340,7 @@ class AuthenticationService
         //
         $this->setCookie(
             self::COOKIE_VERIFY_B,
-            hash_hmac('sha256', $hashCookieContents, (string) $userKey),
+            hash_hmac('sha256', $hashCookieContents, $userKey->getRawKeyMaterial()),
             $expiry
         );
 
@@ -403,7 +403,7 @@ class AuthenticationService
         $systemKey = new EncryptionKey($this->systemEncryptionKey);
         $verificationCookie = $_COOKIE[self::COOKIE_VERIFY_A];
         $hashPass = hash_equals(
-            hash_hmac('sha256', $_COOKIE[self::COOKIE_USER], (string) $systemKey),
+            hash_hmac('sha256', $_COOKIE[self::COOKIE_USER], $systemKey->getRawKeyMaterial()),
             $verificationCookie
         );
 
@@ -445,7 +445,7 @@ class AuthenticationService
 
             $userKey = new EncryptionKey(new HiddenString($auth->getRawSessionKey()));
             $hashPass = hash_equals(
-                hash_hmac('sha256', $_COOKIE[$hashCookieName], (string) $userKey),
+                hash_hmac('sha256', $_COOKIE[$hashCookieName], $userKey->getRawKeyMaterial()),
                 $_COOKIE[self::COOKIE_VERIFY_B]
             );
 
@@ -461,7 +461,16 @@ class AuthenticationService
                 throw new AuthenticationDataException();
             }
 
-            [, $hashedUserId, $hashedUsername] = explode(':', $hashedCookieContents);
+            [$issuedAt, $hashedUserId, $hashedUsername] = explode(':', $hashedCookieContents);
+
+            // The browser expiry is advisory; enforce the configured lifetime server-side so that a copied
+            // cookie set cannot be replayed after it should have expired.
+            if ($this->authenticationCookieDuration > 0) {
+                if (!is_numeric($issuedAt) || time() - (int) $issuedAt > $this->authenticationCookieDuration) {
+                    throw new AuthenticationDataException();
+                }
+            }
+
             if ($hashedUserId !== $cookieUserId) {
                 throw new AuthenticationHashException();
             }

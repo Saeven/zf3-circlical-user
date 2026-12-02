@@ -117,4 +117,75 @@ class AuthenticationServiceFactorySpec extends ObjectBehavior
         $service = $this->__invoke($serviceManager, AuthenticationService::class);
         $service->shouldBeAnInstanceOf(AuthenticationService::class);
     }
+
+    private function minimalConfig(): array
+    {
+        return [
+            'circlical' => [
+                'user' => [
+                    'providers' => [],
+                    'auth' => [
+                        'crypto_key' => 'sfZGFm1rCc7TgPr9aly3WOtAfbEOb/VafB8L3velkd0=',
+                        'transient' => false,
+                    ],
+                ],
+            ],
+        ];
+    }
+
+    public function it_wires_the_reset_token_provider_when_reset_tokens_are_enabled(
+        ServiceManager $serviceManager,
+        AuthenticationMapper $authenticationMapper,
+        UserMapper $userMapper,
+        \CirclicalUser\Mapper\UserResetTokenMapper $resetTokenMapper
+    ) {
+        $config = $this->minimalConfig();
+        $config['circlical']['user']['auth']['password_reset_tokens'] = ['enabled' => true];
+        $serviceManager->get('config')->willReturn($config);
+        $serviceManager->get(AuthenticationMapper::class)->willReturn($authenticationMapper);
+        $serviceManager->get(UserMapper::class)->willReturn($userMapper);
+        $serviceManager->get(\CirclicalUser\Mapper\UserResetTokenMapper::class)->shouldBeCalled()->willReturn($resetTokenMapper);
+
+        $this->__invoke($serviceManager, AuthenticationService::class)->shouldBeAnInstanceOf(AuthenticationService::class);
+    }
+
+    public function it_does_not_wire_the_reset_token_provider_when_reset_tokens_are_disabled(
+        ServiceManager $serviceManager,
+        AuthenticationMapper $authenticationMapper,
+        UserMapper $userMapper
+    ) {
+        $config = $this->minimalConfig();
+        $config['circlical']['user']['auth']['password_reset_tokens'] = ['enabled' => false];
+        $serviceManager->get('config')->willReturn($config);
+        $serviceManager->get(AuthenticationMapper::class)->willReturn($authenticationMapper);
+        $serviceManager->get(UserMapper::class)->willReturn($userMapper);
+        $serviceManager->get(\CirclicalUser\Mapper\UserResetTokenMapper::class)->shouldNotBeCalled();
+
+        $this->__invoke($serviceManager, AuthenticationService::class)->shouldBeAnInstanceOf(AuthenticationService::class);
+    }
+
+    public function it_reads_reset_token_validation_settings_from_the_documented_path(
+        ServiceManager $serviceManager,
+        AuthenticationMapper $authenticationMapper,
+        UserMapper $userMapper
+    ) {
+        $config = $this->minimalConfig();
+        $config['circlical']['user']['auth']['password_reset_tokens'] = [
+            'enabled' => false,
+            'validate_fingerprint' => false,
+            'validate_ip' => true,
+        ];
+        $serviceManager->get('config')->willReturn($config);
+        $serviceManager->get(AuthenticationMapper::class)->willReturn($authenticationMapper);
+        $serviceManager->get(UserMapper::class)->willReturn($userMapper);
+
+        $service = $this->__invoke($serviceManager, AuthenticationService::class)->getWrappedObject();
+        foreach (['validateIp' => true, 'validateFingerprint' => false] as $property => $expected) {
+            $reflection = new \ReflectionProperty(AuthenticationService::class, $property);
+            $reflection->setAccessible(true);
+            if ($reflection->getValue($service) !== $expected) {
+                throw new \RuntimeException("$property was not read from auth.password_reset_tokens");
+            }
+        }
+    }
 }

@@ -191,30 +191,64 @@ class AuthenticationServiceSpec extends ObjectBehavior
     {
         $systemKey = $this->systemEncryptionKey;
         $userKey = new EncryptionKey(new HiddenString($this->authenticationData->getRawSessionKey()));
-        $hashCookieName = hash_hmac('sha256', $this->authenticationData->getRawSessionKey() . $this->authenticationData->getUsername(), $systemKey);
+        $hashCookieName = hash_hmac('sha256', $this->authenticationData->getRawSessionKey() . $this->authenticationData->getUsername(), $systemKey->getRawKeyMaterial());
         $userTuple = base64_encode(Crypto::encrypt(new HiddenString($this->authenticationData->getUserId() . ":" . $hashCookieName), $systemKey));
         $hashCookieContents = base64_encode(Crypto::encrypt(new HiddenString(time() . ':' . $this->authenticationData->getUserId() . ':' . $this->authenticationData->getUsername()), $userKey));
 
         $_COOKIE[AuthenticationService::COOKIE_USER] = $userTuple;
         $_COOKIE[AuthenticationService::COOKIE_HASH_PREFIX . $hashCookieName] = $hashCookieContents;
-        $_COOKIE[AuthenticationService::COOKIE_VERIFY_A] = hash_hmac('sha256', $userTuple, $systemKey);
-        $_COOKIE[AuthenticationService::COOKIE_VERIFY_B] = hash_hmac('sha256', $hashCookieContents, $userKey);
+        $_COOKIE[AuthenticationService::COOKIE_VERIFY_A] = hash_hmac('sha256', $userTuple, $systemKey->getRawKeyMaterial());
+        $_COOKIE[AuthenticationService::COOKIE_VERIFY_B] = hash_hmac('sha256', $hashCookieContents, $userKey->getRawKeyMaterial());
 
         $this->getIdentity()->shouldBeAnInstanceOf(User::class);
+    }
+
+    public function it_rejects_cookies_older_than_the_configured_lifetime()
+    {
+        $systemKey = $this->systemEncryptionKey;
+        $userKey = new EncryptionKey(new HiddenString($this->authenticationData->getRawSessionKey()));
+        $hashCookieName = hash_hmac('sha256', $this->authenticationData->getRawSessionKey() . $this->authenticationData->getUsername(), $systemKey->getRawKeyMaterial());
+        $userTuple = base64_encode(Crypto::encrypt(new HiddenString($this->authenticationData->getUserId() . ":" . $hashCookieName), $systemKey));
+        $issuedAt = time() - 2629743 - 1;
+        $hashCookieContents = base64_encode(Crypto::encrypt(new HiddenString($issuedAt . ':' . $this->authenticationData->getUserId() . ':' . $this->authenticationData->getUsername()), $userKey));
+
+        $_COOKIE[AuthenticationService::COOKIE_USER] = $userTuple;
+        $_COOKIE[AuthenticationService::COOKIE_HASH_PREFIX . $hashCookieName] = $hashCookieContents;
+        $_COOKIE[AuthenticationService::COOKIE_VERIFY_A] = hash_hmac('sha256', $userTuple, $systemKey->getRawKeyMaterial());
+        $_COOKIE[AuthenticationService::COOKIE_VERIFY_B] = hash_hmac('sha256', $hashCookieContents, $userKey->getRawKeyMaterial());
+
+        $this->getIdentity()->shouldBe(null);
+    }
+
+    public function it_rejects_cookies_signed_without_the_secret_keys()
+    {
+        $systemKey = $this->systemEncryptionKey;
+        $userKey = new EncryptionKey(new HiddenString($this->authenticationData->getRawSessionKey()));
+        $hashCookieName = hash_hmac('sha256', $this->authenticationData->getRawSessionKey() . $this->authenticationData->getUsername(), $systemKey->getRawKeyMaterial());
+        $userTuple = base64_encode(Crypto::encrypt(new HiddenString($this->authenticationData->getUserId() . ":" . $hashCookieName), $systemKey));
+        $hashCookieContents = base64_encode(Crypto::encrypt(new HiddenString(time() . ':' . $this->authenticationData->getUserId() . ':' . $this->authenticationData->getUsername()), $userKey));
+
+        // what the service used to produce: HMACs keyed with the empty string Halite returns for (string) $privateKey
+        $_COOKIE[AuthenticationService::COOKIE_USER] = $userTuple;
+        $_COOKIE[AuthenticationService::COOKIE_HASH_PREFIX . $hashCookieName] = $hashCookieContents;
+        $_COOKIE[AuthenticationService::COOKIE_VERIFY_A] = hash_hmac('sha256', $userTuple, '');
+        $_COOKIE[AuthenticationService::COOKIE_VERIFY_B] = hash_hmac('sha256', $hashCookieContents, '');
+
+        $this->getIdentity()->shouldBe(null);
     }
 
     public function it_fails_when_the_random_hash_cookie_is_bad()
     {
         $systemKey = $this->systemEncryptionKey;
         $userKey = new EncryptionKey(new HiddenString($this->authenticationData->getRawSessionKey()));
-        $hashCookieName = hash_hmac('sha256', $this->authenticationData->getRawSessionKey() . $this->authenticationData->getUsername(), $systemKey);
+        $hashCookieName = hash_hmac('sha256', $this->authenticationData->getRawSessionKey() . $this->authenticationData->getUsername(), $systemKey->getRawKeyMaterial());
         $userTuple = base64_encode(Crypto::encrypt(new HiddenString($this->authenticationData->getUserId() . ":" . $hashCookieName), $systemKey));
         $hashCookieContents = base64_encode(Crypto::encrypt(new HiddenString(time() . ':' . $this->authenticationData->getUserId() . ':' . $this->authenticationData->getUsername()), $userKey));
 
         $_COOKIE[AuthenticationService::COOKIE_USER] = $userTuple;
         $_COOKIE[AuthenticationService::COOKIE_HASH_PREFIX . $hashCookieName] = 'g14gdf';
-        $_COOKIE[AuthenticationService::COOKIE_VERIFY_A] = hash_hmac('sha256', $userTuple, $systemKey);
-        $_COOKIE[AuthenticationService::COOKIE_VERIFY_B] = hash_hmac('sha256', $hashCookieContents, $userKey);
+        $_COOKIE[AuthenticationService::COOKIE_VERIFY_A] = hash_hmac('sha256', $userTuple, $systemKey->getRawKeyMaterial());
+        $_COOKIE[AuthenticationService::COOKIE_VERIFY_B] = hash_hmac('sha256', $hashCookieContents, $userKey->getRawKeyMaterial());
 
         $this->getIdentity()->shouldBe(null);
     }
@@ -223,14 +257,14 @@ class AuthenticationServiceSpec extends ObjectBehavior
     {
         $systemKey = $this->systemEncryptionKey;
         $userKey = new EncryptionKey(new HiddenString($this->authenticationData->getRawSessionKey()));
-        $hashCookieName = hash_hmac('sha256', $this->authenticationData->getRawSessionKey() . $this->authenticationData->getUsername(), $systemKey);
+        $hashCookieName = hash_hmac('sha256', $this->authenticationData->getRawSessionKey() . $this->authenticationData->getUsername(), $systemKey->getRawKeyMaterial());
         $userTuple = base64_encode(Crypto::encrypt(new HiddenString('tanqueray'), $systemKey));
         $hashCookieContents = base64_encode(Crypto::encrypt(new HiddenString(time() . ':' . $this->authenticationData->getUserId() . ':' . $this->authenticationData->getUsername()), $userKey));
 
         $_COOKIE[AuthenticationService::COOKIE_USER] = $userTuple;
         $_COOKIE[AuthenticationService::COOKIE_HASH_PREFIX . $hashCookieName] = 'g14gdf';
-        $_COOKIE[AuthenticationService::COOKIE_VERIFY_A] = hash_hmac('sha256', $userTuple, $systemKey);
-        $_COOKIE[AuthenticationService::COOKIE_VERIFY_B] = hash_hmac('sha256', $hashCookieContents, $userKey);
+        $_COOKIE[AuthenticationService::COOKIE_VERIFY_A] = hash_hmac('sha256', $userTuple, $systemKey->getRawKeyMaterial());
+        $_COOKIE[AuthenticationService::COOKIE_VERIFY_B] = hash_hmac('sha256', $hashCookieContents, $userKey->getRawKeyMaterial());
 
         $this->getIdentity()->shouldBe(null);
     }
@@ -239,14 +273,14 @@ class AuthenticationServiceSpec extends ObjectBehavior
     {
         $systemKey = $this->systemEncryptionKey;
         $userKey = new EncryptionKey(new HiddenString($this->authenticationData->getRawSessionKey()));
-        $hashCookieName = hash_hmac('sha256', $this->authenticationData->getRawSessionKey() . $this->authenticationData->getUsername(), $systemKey);
+        $hashCookieName = hash_hmac('sha256', $this->authenticationData->getRawSessionKey() . $this->authenticationData->getUsername(), $systemKey->getRawKeyMaterial());
         $userTuple = base64_encode(Crypto::encrypt(new HiddenString('A' . ":" . $hashCookieName), $systemKey));
         $hashCookieContents = base64_encode(Crypto::encrypt(new HiddenString(time() . ':' . $this->authenticationData->getUserId() . ':' . $this->authenticationData->getUsername()), $userKey));
 
         $_COOKIE[AuthenticationService::COOKIE_USER] = $userTuple;
         $_COOKIE[AuthenticationService::COOKIE_HASH_PREFIX . $hashCookieName] = 'g14gdf';
-        $_COOKIE[AuthenticationService::COOKIE_VERIFY_A] = hash_hmac('sha256', $userTuple, $systemKey);
-        $_COOKIE[AuthenticationService::COOKIE_VERIFY_B] = hash_hmac('sha256', $hashCookieContents, $userKey);
+        $_COOKIE[AuthenticationService::COOKIE_VERIFY_A] = hash_hmac('sha256', $userTuple, $systemKey->getRawKeyMaterial());
+        $_COOKIE[AuthenticationService::COOKIE_VERIFY_B] = hash_hmac('sha256', $hashCookieContents, $userKey->getRawKeyMaterial());
 
         $this->getIdentity()->shouldBe(null);
     }
@@ -255,14 +289,14 @@ class AuthenticationServiceSpec extends ObjectBehavior
     {
         $systemKey = $this->systemEncryptionKey;
         $userKey = new EncryptionKey(new HiddenString($this->authenticationData->getRawSessionKey()));
-        $hashCookieName = hash_hmac('sha256', $this->authenticationData->getRawSessionKey() . $this->authenticationData->getUsername(), $systemKey);
+        $hashCookieName = hash_hmac('sha256', $this->authenticationData->getRawSessionKey() . $this->authenticationData->getUsername(), $systemKey->getRawKeyMaterial());
         $userTuple = base64_encode(Crypto::encrypt(new HiddenString(15234 . ":" . $hashCookieName), $systemKey));
         $hashCookieContents = base64_encode(Crypto::encrypt(new HiddenString(time() . ':' . $this->authenticationData->getUserId() . ':' . $this->authenticationData->getUsername()), $userKey));
 
         $_COOKIE[AuthenticationService::COOKIE_USER] = $userTuple;
         $_COOKIE[AuthenticationService::COOKIE_HASH_PREFIX . $hashCookieName] = 'g14gdf';
-        $_COOKIE[AuthenticationService::COOKIE_VERIFY_A] = hash_hmac('sha256', $userTuple, $systemKey);
-        $_COOKIE[AuthenticationService::COOKIE_VERIFY_B] = hash_hmac('sha256', $hashCookieContents, $userKey);
+        $_COOKIE[AuthenticationService::COOKIE_VERIFY_A] = hash_hmac('sha256', $userTuple, $systemKey->getRawKeyMaterial());
+        $_COOKIE[AuthenticationService::COOKIE_VERIFY_B] = hash_hmac('sha256', $hashCookieContents, $userKey->getRawKeyMaterial());
 
         $this->getIdentity()->shouldBe(null);
     }
@@ -271,14 +305,14 @@ class AuthenticationServiceSpec extends ObjectBehavior
     {
         $systemKey = $this->systemEncryptionKey;
         $userKey = new EncryptionKey(new HiddenString($this->authenticationData->getRawSessionKey()));
-        $hashCookieName = hash_hmac('sha256', $this->authenticationData->getSessionKey() . $this->authenticationData->getUsername(), $systemKey);
+        $hashCookieName = hash_hmac('sha256', $this->authenticationData->getSessionKey() . $this->authenticationData->getUsername(), $systemKey->getRawKeyMaterial());
         $userTuple = base64_encode(Crypto::encrypt(new HiddenString($this->authenticationData->getUserId() . ":" . $hashCookieName), $systemKey));
         $hashCookieContents = base64_encode(Crypto::encrypt(new HiddenString($this->authenticationData->getUserId() . ':' . $this->authenticationData->getUsername()), $userKey));
 
         $_COOKIE[AuthenticationService::COOKIE_USER] = $userTuple;
         $_COOKIE[AuthenticationService::COOKIE_HASH_PREFIX . $hashCookieName] = 'g14gdf';
-        $_COOKIE[AuthenticationService::COOKIE_VERIFY_A] = hash_hmac('sha256', $userTuple, $systemKey);
-        $_COOKIE[AuthenticationService::COOKIE_VERIFY_B] = hash_hmac('sha256', $hashCookieContents, $userKey);
+        $_COOKIE[AuthenticationService::COOKIE_VERIFY_A] = hash_hmac('sha256', $userTuple, $systemKey->getRawKeyMaterial());
+        $_COOKIE[AuthenticationService::COOKIE_VERIFY_B] = hash_hmac('sha256', $hashCookieContents, $userKey->getRawKeyMaterial());
 
         $this->getIdentity()->shouldBe(null);
     }
@@ -300,15 +334,15 @@ class AuthenticationServiceSpec extends ObjectBehavior
     {
         $systemKey = $this->systemEncryptionKey;
         $userKey = new EncryptionKey(new HiddenString($this->authenticationData->getRawSessionKey()));
-        $hashCookieName = hash_hmac('sha256', $this->authenticationData->getRawSessionKey() . $this->authenticationData->getUsername(), $systemKey);
+        $hashCookieName = hash_hmac('sha256', $this->authenticationData->getRawSessionKey() . $this->authenticationData->getUsername(), $systemKey->getRawKeyMaterial());
         $userTuple = base64_encode(Crypto::encrypt(new HiddenString($this->authenticationData->getUserId() . ":" . $hashCookieName), $systemKey));
         $hashCookieContents = base64_encode(Crypto::encrypt(new HiddenString(time() . ':' . $this->authenticationData->getUserId() . ':' . $this->authenticationData->getUsername()), $userKey));
 
         $cookies = [
             AuthenticationService::COOKIE_USER => $userTuple,
             AuthenticationService::COOKIE_HASH_PREFIX . $hashCookieName => $hashCookieContents,
-            AuthenticationService::COOKIE_VERIFY_A => hash_hmac('sha256', $userTuple, $systemKey),
-            AuthenticationService::COOKIE_VERIFY_B => hash_hmac('sha256', $hashCookieContents, $userKey),
+            AuthenticationService::COOKIE_VERIFY_A => hash_hmac('sha256', $userTuple, $systemKey->getRawKeyMaterial()),
+            AuthenticationService::COOKIE_VERIFY_B => hash_hmac('sha256', $hashCookieContents, $userKey->getRawKeyMaterial()),
         ];
 
         $cookieTypes = array_keys($cookies);
@@ -334,14 +368,14 @@ class AuthenticationServiceSpec extends ObjectBehavior
     {
         $systemKey = $this->systemEncryptionKey;
         $userKey = new EncryptionKey(new HiddenString($this->authenticationData->getRawSessionKey()));
-        $hashCookieName = hash_hmac('sha256', $this->authenticationData->getRawSessionKey() . $this->authenticationData->getUsername(), $systemKey);
+        $hashCookieName = hash_hmac('sha256', $this->authenticationData->getRawSessionKey() . $this->authenticationData->getUsername(), $systemKey->getRawKeyMaterial());
         $userTuple = base64_encode(Crypto::encrypt(new HiddenString($this->authenticationData->getUserId() . ":" . $hashCookieName), $systemKey));
         $hashCookieContents = base64_encode(Crypto::encrypt(new HiddenString(time() . ':' . $this->authenticationData->getUserId() . ':' . $this->authenticationData->getUsername()), $userKey));
 
         $_COOKIE[AuthenticationService::COOKIE_USER] = $userTuple;
         $_COOKIE[AuthenticationService::COOKIE_HASH_PREFIX . $hashCookieName] = $hashCookieContents;
-        $_COOKIE[AuthenticationService::COOKIE_VERIFY_A] = hash_hmac('sha256', $userTuple, $systemKey) . 'a';
-        $_COOKIE[AuthenticationService::COOKIE_VERIFY_B] = hash_hmac('sha256', $hashCookieContents, $userKey);
+        $_COOKIE[AuthenticationService::COOKIE_VERIFY_A] = hash_hmac('sha256', $userTuple, $systemKey->getRawKeyMaterial()) . 'a';
+        $_COOKIE[AuthenticationService::COOKIE_VERIFY_B] = hash_hmac('sha256', $hashCookieContents, $userKey->getRawKeyMaterial());
 
         $authenticationMapper->findByUserId(Argument::any())->shouldNotBeCalled();
         $this->getIdentity()->shouldBe(null);
@@ -351,14 +385,14 @@ class AuthenticationServiceSpec extends ObjectBehavior
     {
         $systemKey = $this->systemEncryptionKey;
         $userKey = new EncryptionKey(new HiddenString($this->authenticationData->getRawSessionKey()));
-        $hashCookieName = hash_hmac('sha256', $this->authenticationData->getRawSessionKey() . $this->authenticationData->getUsername(), $systemKey);
+        $hashCookieName = hash_hmac('sha256', $this->authenticationData->getRawSessionKey() . $this->authenticationData->getUsername(), $systemKey->getRawKeyMaterial());
         $userTuple = base64_encode(Crypto::encrypt(new HiddenString($this->authenticationData->getUserId() . ":" . $hashCookieName), $systemKey));
         $hashCookieContents = base64_encode(Crypto::encrypt(new HiddenString(time() . ':' . $this->authenticationData->getUserId() . ':' . $this->authenticationData->getUsername()), $userKey));
 
         $_COOKIE[AuthenticationService::COOKIE_USER] = $userTuple;
         $_COOKIE[AuthenticationService::COOKIE_HASH_PREFIX . $hashCookieName] = $hashCookieContents;
-        $_COOKIE[AuthenticationService::COOKIE_VERIFY_A] = hash_hmac('sha256', $userTuple, $systemKey);
-        $_COOKIE[AuthenticationService::COOKIE_VERIFY_B] = hash_hmac('sha256', $hashCookieContents, $userKey) . 'b';
+        $_COOKIE[AuthenticationService::COOKIE_VERIFY_A] = hash_hmac('sha256', $userTuple, $systemKey->getRawKeyMaterial());
+        $_COOKIE[AuthenticationService::COOKIE_VERIFY_B] = hash_hmac('sha256', $hashCookieContents, $userKey->getRawKeyMaterial()) . 'b';
 
         $userMapper->getUser(Argument::any())->shouldNotBeCalled();
         $this->getIdentity()->shouldBe(null);
@@ -368,14 +402,14 @@ class AuthenticationServiceSpec extends ObjectBehavior
     {
         $systemKey = $this->systemEncryptionKey;
         $userKey = new EncryptionKey(new HiddenString($this->authenticationData->getRawSessionKey()));
-        $hashCookieName = hash_hmac('sha256', $this->authenticationData->getRawSessionKey() . $this->authenticationData->getUsername(), $systemKey);
+        $hashCookieName = hash_hmac('sha256', $this->authenticationData->getRawSessionKey() . $this->authenticationData->getUsername(), $systemKey->getRawKeyMaterial());
         $userTuple = base64_encode(Crypto::encrypt(new HiddenString($this->authenticationData->getUserId() . ":" . $hashCookieName), $systemKey));
         $hashCookieContents = base64_encode(Crypto::encrypt(new HiddenString(time() . ':' . 2 . ':' . $this->authenticationData->getUsername()), $userKey));
 
         $_COOKIE[AuthenticationService::COOKIE_USER] = $userTuple;
         $_COOKIE[AuthenticationService::COOKIE_HASH_PREFIX . $hashCookieName] = $hashCookieContents;
-        $_COOKIE[AuthenticationService::COOKIE_VERIFY_A] = hash_hmac('sha256', $userTuple, $systemKey);
-        $_COOKIE[AuthenticationService::COOKIE_VERIFY_B] = hash_hmac('sha256', $hashCookieContents, $userKey) . 'b';
+        $_COOKIE[AuthenticationService::COOKIE_VERIFY_A] = hash_hmac('sha256', $userTuple, $systemKey->getRawKeyMaterial());
+        $_COOKIE[AuthenticationService::COOKIE_VERIFY_B] = hash_hmac('sha256', $hashCookieContents, $userKey->getRawKeyMaterial()) . 'b';
 
         $userMapper->getUser(Argument::any())->shouldNotBeCalled();
         $this->getIdentity()->shouldBe(null);
