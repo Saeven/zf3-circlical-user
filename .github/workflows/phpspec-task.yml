@@ -7,13 +7,13 @@ jobs:
     runs-on: ${{ matrix.operating-system }}
     strategy:
       matrix:
-        operating-system: [ ubuntu-20.04 ]
+        operating-system: [ ubuntu-22.04 ]
         php-versions: [ '7.4', '8.0.12', '8.1', '8.2' ]
     name: Evaluate Behavior, ${{ matrix.php-versions }} on ${{ matrix.operating-system }}
     steps:
       # Get the source code
       - name: Checkout
-        uses: actions/checkout@v2
+        uses: actions/checkout@v4
       # Prepare PHP
       - name: Install PHP
         uses: shivammathur/setup-php@v2
