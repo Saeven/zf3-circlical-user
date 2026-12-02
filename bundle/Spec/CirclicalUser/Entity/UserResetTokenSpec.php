@@ -175,4 +175,30 @@ class UserResetTokenSpec extends ObjectBehavior
 
         return $token;
     }
+
+    function it_accepts_a_fresh_token(AuthenticationRecordInterface $authenticationRecord)
+    {
+        $this->isValid($authenticationRecord, $this->getWrappedObject()->getToken(), '10.10.1.1', true, true)->shouldBe(true);
+    }
+
+    function it_rejects_tokens_older_than_the_maximum_age(AuthenticationRecordInterface $authenticationRecord)
+    {
+        $staleToken = base64_encode(Crypto::encrypt(
+            new \ParagonIE\HiddenString\HiddenString(json_encode([
+                'fingerprint' => $this->getWrappedObject()->getFingerprint(),
+                'timestamp' => (string) (time() - UserResetTokenInterface::MAX_AGE_SECONDS - 1),
+                'userId' => 1,
+            ])),
+            new EncryptionKey(new \ParagonIE\HiddenString\HiddenString($this->rawKeyMaterial))
+        ));
+
+        $property = new \ReflectionProperty(UserResetToken::class, 'token');
+        $property->setAccessible(true);
+        $property->setValue($this->getWrappedObject(), $staleToken);
+
+        $this->shouldThrow(InvalidResetTokenException::class)->during(
+            'isValid',
+            [$authenticationRecord, $staleToken, '10.10.1.1', true, true]
+        );
+    }
 }

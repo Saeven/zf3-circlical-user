@@ -741,4 +741,42 @@ class AccessServiceSpec extends ObjectBehavior
         $userRules->update($userRule4)->shouldBeCalled();
         $this->revokeUserAccess('complex', 'save');
     }
+
+    function it_does_not_carry_compiled_roles_across_users(User $user, User $admin)
+    {
+        $this->setUser($admin);
+        $this->hasRoleWithName('admin')->shouldBe(true);
+
+        $this->setUser($user);
+        $this->hasRoleWithName('admin')->shouldBe(false);
+        $this->getRoles()->shouldBe(['user']);
+    }
+
+    function it_only_considers_class_grants_made_to_the_current_users_roles(
+        User $user,
+        User $admin,
+        GroupPermissionProviderInterface $groupRules,
+        GroupPermissionInterface $adminOnlyRule
+    ) {
+        $adminOnlyRule->getRole()->willReturn(new Role('admin', null));
+        $adminOnlyRule->getResourceId()->willReturn('42');
+        $adminOnlyRule->can(Argument::type('string'))->willReturn(false);
+        $adminOnlyRule->can('read')->willReturn(true);
+        $groupRules->getResourcePermissionsByClass('SecretObject')->willReturn([$adminOnlyRule]);
+
+        // guests
+        $this->listAllowedByClass('SecretObject', 'read')->shouldBe([]);
+        $this->isAllowedByResourceClass('SecretObject', 'read')->shouldBe(false);
+
+        // regular users
+        $this->setUser($user);
+        $this->listAllowedByClass('SecretObject')->shouldBe([]);
+        $this->listAllowedByClass('SecretObject', 'read')->shouldBe([]);
+        $this->isAllowedByResourceClass('SecretObject', 'read')->shouldBe(false);
+
+        // the role that was granted
+        $this->setUser($admin);
+        $this->listAllowedByClass('SecretObject', 'read')->shouldBe(['42']);
+        $this->isAllowedByResourceClass('SecretObject', 'read')->shouldBe(true);
+    }
 }

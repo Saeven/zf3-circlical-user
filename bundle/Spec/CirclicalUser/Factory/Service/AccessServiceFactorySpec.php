@@ -366,4 +366,38 @@ class AccessServiceFactorySpec extends ObjectBehavior
         $object->shouldBeAnInstanceOf(AccessService::class);
         $object->isSuperAdmin()->shouldBe(true);
     }
+
+    function it_uses_permission_providers_configured_under_rules(
+        ServiceManager $serviceManager,
+        RoleMapper $roleMapper,
+        GroupPermissionProviderInterface $ruleMapper,
+        UserPermissionProviderInterface $userActionRuleMapper,
+        AuthenticationService $authenticationService,
+        UserMapper $userMapper
+    ) {
+        $config = [
+            'circlical' => [
+                'user' => [
+                    'providers' => [
+                        'role' => RoleMapper::class,
+                        'rules' => [
+                            'group' => GroupPermissionProviderInterface::class,
+                            'user' => UserPermissionProviderInterface::class,
+                        ],
+                    ],
+                    'guards' => [],
+                ],
+            ],
+        ];
+        $serviceManager->get('config')->willReturn($config);
+        $serviceManager->get(RoleMapper::class)->willReturn($roleMapper);
+        $serviceManager->get(GroupPermissionProviderInterface::class)->shouldBeCalled()->willReturn($ruleMapper);
+        $serviceManager->get(UserPermissionProviderInterface::class)->shouldBeCalled()->willReturn($userActionRuleMapper);
+        $serviceManager->get(\CirclicalUser\Mapper\GroupPermissionMapper::class)->shouldNotBeCalled();
+        $serviceManager->get(\CirclicalUser\Mapper\UserPermissionMapper::class)->shouldNotBeCalled();
+        $serviceManager->get(AuthenticationService::class)->willReturn($authenticationService);
+        $serviceManager->get(UserMapper::class)->willReturn($userMapper);
+
+        $this->__invoke($serviceManager, AccessService::class)->shouldBeAnInstanceOf(AccessService::class);
+    }
 }

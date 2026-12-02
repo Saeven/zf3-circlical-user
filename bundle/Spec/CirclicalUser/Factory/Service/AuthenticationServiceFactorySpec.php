@@ -135,6 +135,46 @@ class AuthenticationServiceFactorySpec extends ObjectBehavior
         $this->__invoke($serviceManager, AuthenticationService::class)->shouldBeAnInstanceOf(AuthenticationService::class);
     }
 
+    public function it_does_not_wire_the_reset_token_provider_when_reset_tokens_are_disabled(
+        ServiceManager $serviceManager,
+        AuthenticationMapper $authenticationMapper,
+        UserMapper $userMapper
+    ) {
+        $config = $this->minimalConfig();
+        $config['circlical']['user']['auth']['password_reset_tokens'] = ['enabled' => false];
+        $serviceManager->get('config')->willReturn($config);
+        $serviceManager->get(AuthenticationMapper::class)->willReturn($authenticationMapper);
+        $serviceManager->get(UserMapper::class)->willReturn($userMapper);
+        $serviceManager->get(UserResetTokenMapper::class)->shouldNotBeCalled();
+
+        $this->__invoke($serviceManager, AuthenticationService::class)->shouldBeAnInstanceOf(AuthenticationService::class);
+    }
+
+    public function it_reads_reset_token_validation_settings_from_the_documented_path(
+        ServiceManager $serviceManager,
+        AuthenticationMapper $authenticationMapper,
+        UserMapper $userMapper
+    ) {
+        $config = $this->minimalConfig();
+        $config['circlical']['user']['auth']['password_reset_tokens'] = [
+            'enabled' => false,
+            'validate_fingerprint' => false,
+            'validate_ip' => true,
+        ];
+        $serviceManager->get('config')->willReturn($config);
+        $serviceManager->get(AuthenticationMapper::class)->willReturn($authenticationMapper);
+        $serviceManager->get(UserMapper::class)->willReturn($userMapper);
+
+        $service = $this->__invoke($serviceManager, AuthenticationService::class)->getWrappedObject();
+        foreach (['validateIp' => true, 'validateFingerprint' => false] as $property => $expected) {
+            $reflection = new \ReflectionProperty(AuthenticationService::class, $property);
+            $reflection->setAccessible(true);
+            if ($reflection->getValue($service) !== $expected) {
+                throw new \RuntimeException("$property was not read from auth.password_reset_tokens");
+            }
+        }
+    }
+
     public function it_accepts_a_literal_secure_cookie_flag(ServiceManager $serviceManager, AuthenticationMapper $authenticationMapper, UserMapper $userMapper)
     {
         $config = $this->minimalConfig();
