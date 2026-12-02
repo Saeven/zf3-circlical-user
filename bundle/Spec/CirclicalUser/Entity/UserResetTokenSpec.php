@@ -9,6 +9,7 @@ use CirclicalUser\Exception\InvalidResetTokenFingerprintException;
 use CirclicalUser\Exception\InvalidResetTokenIpAddressException;
 use CirclicalUser\Exception\MismatchedResetTokenException;
 use CirclicalUser\Provider\AuthenticationRecordInterface;
+use CirclicalUser\Provider\UserResetTokenInterface;
 use ParagonIE\Halite\HiddenString;
 use ParagonIE\Halite\Symmetric\Crypto;
 use ParagonIE\Halite\Symmetric\EncryptionKey;
@@ -106,5 +107,72 @@ class UserResetTokenSpec extends ObjectBehavior
             'isValid',
             [$authenticationRecord, $token, '10.10.1.1', true, false]
         );
+    }
+
+    function it_exposes_its_token_and_a_default_id()
+    {
+        $this->getToken()->shouldBeString();
+        $this->getId()->shouldBe(0);
+    }
+
+    function it_accepts_known_statuses()
+    {
+        $this->setStatus(UserResetTokenInterface::STATUS_USED);
+        $this->setStatus(UserResetTokenInterface::STATUS_INVALID);
+        $this->setStatus(UserResetTokenInterface::STATUS_UNUSED);
+    }
+
+    function it_rejects_unknown_statuses()
+    {
+        $this->shouldThrow(\InvalidArgumentException::class)->during('setStatus', [42]);
+    }
+
+    function it_validates_a_genuine_token(AuthenticationRecordInterface $authenticationRecord)
+    {
+        $token = $this->getWrappedObject()->getToken();
+        $this->isValid($authenticationRecord, $token, '10.10.1.1', true, true)->shouldBe(true);
+    }
+
+    function it_rejects_a_token_issued_for_another_user(AuthenticationRecordInterface $authenticationRecord)
+    {
+        $token = $this->getWrappedObject()->getToken();
+        $authenticationRecord->getUserId()->willReturn(2);
+        $this->shouldThrow(InvalidResetTokenException::class)->during(
+            'isValid',
+            [$authenticationRecord, $token, '10.10.1.1', false, false]
+        );
+    }
+
+    function it_rejects_a_token_whose_payload_is_incomplete(AuthenticationRecordInterface $authenticationRecord)
+    {
+        $token = $this->forgeToken(json_encode(['userId' => 1]));
+        $this->shouldThrow(InvalidResetTokenException::class)->during(
+            'isValid',
+            [$authenticationRecord, $token, '10.10.1.1', false, false]
+        );
+    }
+
+    function it_fails_a_token_whose_payload_is_not_json(AuthenticationRecordInterface $authenticationRecord)
+    {
+        $token = $this->forgeToken('this is not json');
+        $this->isValid($authenticationRecord, $token, '10.10.1.1', false, false)->shouldBe(false);
+    }
+
+    /**
+     * Encrypt an arbitrary payload with the record's session key, and plant it as this object's token.
+     */
+    private function forgeToken(string $payload): string
+    {
+        $token = base64_encode(
+            Crypto::encrypt(
+                new \ParagonIE\HiddenString\HiddenString($payload),
+                new EncryptionKey(new \ParagonIE\HiddenString\HiddenString($this->rawKeyMaterial))
+            )
+        );
+        $property = new \ReflectionProperty(UserResetToken::class, 'token');
+        $property->setAccessible(true);
+        $property->setValue($this->getWrappedObject(), $token);
+
+        return $token;
     }
 }

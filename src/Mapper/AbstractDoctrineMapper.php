@@ -16,7 +16,7 @@ use RuntimeException;
  */
 abstract class AbstractDoctrineMapper
 {
-    protected ?EntityManager $entityManager;
+    protected ?EntityManager $entityManager = null;
 
     protected string $entityName;
 

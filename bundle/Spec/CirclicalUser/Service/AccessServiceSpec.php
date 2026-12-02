@@ -7,6 +7,7 @@ use CirclicalUser\Exception\ExistingAccessException;
 use CirclicalUser\Exception\GuardConfigurationException;
 use CirclicalUser\Exception\GuardExpectedException;
 use CirclicalUser\Exception\InvalidRoleException;
+use CirclicalUser\Exception\PrivilegeEscalationException;
 use CirclicalUser\Exception\UnknownResourceTypeException;
 use CirclicalUser\Mapper\GroupPermissionMapper;
 use CirclicalUser\Mapper\RoleMapper;
@@ -27,6 +28,8 @@ use Prophecy\Argument;
 class AccessServiceSpec extends ObjectBehavior
 {
     private $superAdminRole;
+
+    private $guardConfig;
 
     function let(
         RoleProviderInterface $roleMapper,
@@ -200,6 +203,7 @@ class AccessServiceSpec extends ObjectBehavior
             ],
         ];
 
+        $this->guardConfig = $config;
         $this->beConstructedWith($config, $roleMapper, $groupRules, $userRules, $userMapper, null);
 
         $user->getId()->willReturn(100);
@@ -637,5 +641,104 @@ class AccessServiceSpec extends ObjectBehavior
         $otherUser->hasRole($this->superAdminRole)->willReturn(false);
         $this->setUser($otherUser);
         $this->isAllowed('beer', 'fizzbuzz')->shouldBe(false);
+    }
+
+    function it_has_no_super_admin_role_unless_configured()
+    {
+        $this->getSuperAdminRole()->shouldBe(null);
+    }
+
+    function it_exposes_its_super_admin_role($roleMapper, $groupRules, $userRules, $userMapper)
+    {
+        $this->beConstructedWith($this->guardConfig, $roleMapper, $groupRules, $userRules, $userMapper, $this->superAdminRole);
+        $this->getSuperAdminRole()->shouldBe($this->superAdminRole);
+    }
+
+    function it_lets_super_admins_through_every_controller_and_action($roleMapper, $groupRules, $userRules, $userMapper, User $superAdmin)
+    {
+        $this->beConstructedWith($this->guardConfig, $roleMapper, $groupRules, $userRules, $userMapper, $this->superAdminRole);
+        $this->setUser($superAdmin);
+        $this->isSuperAdmin()->shouldBe(true);
+        $this->canAccessController('Foo\Controller\AdminController')->shouldBe(true);
+        $this->canAccessAction('Foo\Controller\ThisController', 'userList')->shouldBe(true);
+        $this->isAllowedUser('complex', 'anything')->shouldBe(true);
+    }
+
+    function it_refuses_to_grant_the_super_admin_role($roleMapper, $groupRules, $userRules, $userMapper, User $admin)
+    {
+        $this->beConstructedWith($this->guardConfig, $roleMapper, $groupRules, $userRules, $userMapper, $this->superAdminRole);
+        $this->setUser($admin);
+        $admin->addRole(Argument::any())->shouldNotBeCalled();
+        $this->shouldThrow(PrivilegeEscalationException::class)->during('addRoleByName', ['superadmin']);
+    }
+
+    function it_creates_a_new_group_permission_when_the_role_has_none_on_the_resource(
+        $groupRules,
+        ResourceInterface $otherResource,
+        GroupPermissionInterface $newPermission
+    ) {
+        $role = $this->getRoleWithName('admin');
+        $otherResource->getClass()->willReturn('OtherResource');
+        $otherResource->getId()->willReturn('9');
+        $groupRules->getResourcePermissions($otherResource)->willReturn([]);
+        $groupRules->create($role, 'OtherResource', '9', ['view'])->shouldBeCalled()->willReturn($newPermission);
+        $groupRules->save($newPermission)->shouldBeCalled();
+        $groupRules->update(Argument::any())->shouldNotBeCalled();
+
+        $this->grantRoleAccess($role, $otherResource, 'view');
+    }
+
+    function it_does_nothing_when_granting_users_access_they_already_have(User $user, $userRules)
+    {
+        $this->setUser($user);
+        $userRules->create(Argument::cetera())->shouldNotBeCalled();
+        $userRules->save(Argument::any())->shouldNotBeCalled();
+        $this->grantUserAccess('beer', 'consume');
+    }
+
+    function it_requires_a_user_to_grant_user_access()
+    {
+        $this->shouldThrow(UserRequiredException::class)->during('grantUserAccess', ['complex', 'save']);
+    }
+
+    function it_creates_user_permissions_for_resource_objects(
+        User $user,
+        $userRules,
+        $groupRules,
+        ResourceInterface $otherResource,
+        UserPermissionInterface $newPermission
+    ) {
+        $this->setUser($user);
+        $otherResource->getClass()->willReturn('OtherResource');
+        $otherResource->getId()->willReturn('9');
+        $groupRules->getResourcePermissions($otherResource)->willReturn([]);
+        $userRules->getResourceUserPermission($otherResource, $user)->willReturn(null);
+        $userRules->create($user, 'OtherResource', '9', ['view'])->shouldBeCalled()->willReturn($newPermission);
+        $userRules->save($newPermission)->shouldBeCalled();
+
+        $this->grantUserAccess($otherResource, 'view');
+    }
+
+    function it_ignores_revocations_when_the_user_has_no_permission(User $user, $userRules)
+    {
+        $this->setUser($user);
+        $userRules->update(Argument::any())->shouldNotBeCalled();
+        $this->revokeUserAccess('beer', 'buy');
+    }
+
+    function it_ignores_revocations_of_actions_that_were_never_granted(User $user, $userRules, $userRule4)
+    {
+        $this->setUser($user);
+        $userRule4->removeAction(Argument::any())->shouldNotBeCalled();
+        $userRules->update(Argument::any())->shouldNotBeCalled();
+        $this->revokeUserAccess('complex', 'delete');
+    }
+
+    function it_revokes_granted_user_actions(User $user, $userRules, $userRule4)
+    {
+        $this->setUser($user);
+        $userRule4->removeAction('save')->shouldBeCalled();
+        $userRules->update($userRule4)->shouldBeCalled();
+        $this->revokeUserAccess('complex', 'save');
     }
 }

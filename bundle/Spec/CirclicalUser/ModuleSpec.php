@@ -5,6 +5,7 @@ namespace Spec\CirclicalUser;
 use CirclicalUser\Listener\AccessListener;
 use CirclicalUser\Module;
 use PhpSpec\ObjectBehavior;
+use Laminas\EventManager\EventInterface;
 use Laminas\EventManager\EventManager;
 use Laminas\Mvc\Application;
 use Laminas\Mvc\MvcEvent;
@@ -58,4 +59,18 @@ class ModuleSpec extends ObjectBehavior
         $this->onBootstrap($event);
     }
 
+    public function it_detects_the_console_from_the_sapi_when_not_overridden()
+    {
+        Module::overrideIsConsole(null);
+        $this->isConsole()->shouldBe(PHP_SAPI === 'cli');
+        Module::overrideIsConsole(null);
+    }
+
+    public function it_ignores_bootstrap_events_that_are_not_mvc_events(EventInterface $event)
+    {
+        Module::overrideIsConsole(false);
+        $event->getTarget()->shouldNotBeCalled();
+        $this->onBootstrap($event);
+        Module::overrideIsConsole(null);
+    }
 }

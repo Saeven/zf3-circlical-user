@@ -74,4 +74,28 @@ class PasswordCheckerFactorySpec extends ObjectBehavior
                 [],
             ]);
     }
+
+    public function it_creates_checkers_from_a_class_name(ContainerInterface $container)
+    {
+        $container->get('config')->willReturn([
+            'circlical' => [
+                'user' => [
+                    'password_strength_checker' => PasswordNotChecked::class,
+                ],
+            ],
+        ]);
+        $this->__invoke($container, PasswordCheckerInterface::class, [])->shouldBeAnInstanceOf(PasswordNotChecked::class);
+    }
+
+    public function it_rejects_classes_that_are_not_password_checkers(ContainerInterface $container)
+    {
+        $container->get('config')->willReturn([
+            'circlical' => [
+                'user' => [
+                    'password_strength_checker' => \ArrayObject::class,
+                ],
+            ],
+        ]);
+        $this->shouldThrow(\RuntimeException::class)->during('__invoke', [$container, PasswordCheckerInterface::class, []]);
+    }
 }

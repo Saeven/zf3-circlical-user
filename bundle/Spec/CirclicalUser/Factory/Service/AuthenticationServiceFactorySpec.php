@@ -5,6 +5,7 @@ namespace Spec\CirclicalUser\Factory\Service;
 use CirclicalUser\Mapper\AuthenticationMapper;
 use CirclicalUser\Mapper\RoleMapper;
 use CirclicalUser\Mapper\UserMapper;
+use CirclicalUser\Mapper\UserResetTokenMapper;
 use CirclicalUser\Provider\PasswordCheckerInterface;
 use CirclicalUser\Service\AuthenticationService;
 use CirclicalUser\Service\PasswordChecker\Zxcvbn;
@@ -116,5 +117,78 @@ class AuthenticationServiceFactorySpec extends ObjectBehavior
 
         $service = $this->__invoke($serviceManager, AuthenticationService::class);
         $service->shouldBeAnInstanceOf(AuthenticationService::class);
+    }
+
+    public function it_wires_the_reset_token_provider_when_reset_tokens_are_enabled(
+        ServiceManager $serviceManager,
+        AuthenticationMapper $authenticationMapper,
+        UserMapper $userMapper,
+        UserResetTokenMapper $resetTokenMapper
+    ) {
+        $config = $this->minimalConfig();
+        $config['circlical']['user']['auth']['password_reset_tokens'] = ['enabled' => true];
+        $serviceManager->get('config')->willReturn($config);
+        $serviceManager->get(AuthenticationMapper::class)->willReturn($authenticationMapper);
+        $serviceManager->get(UserMapper::class)->willReturn($userMapper);
+        $serviceManager->get(UserResetTokenMapper::class)->shouldBeCalled()->willReturn($resetTokenMapper);
+
+        $this->__invoke($serviceManager, AuthenticationService::class)->shouldBeAnInstanceOf(AuthenticationService::class);
+    }
+
+    public function it_accepts_a_literal_secure_cookie_flag(ServiceManager $serviceManager, AuthenticationMapper $authenticationMapper, UserMapper $userMapper)
+    {
+        $config = $this->minimalConfig();
+        $config['circlical']['user']['auth']['secure_cookies'] = true;
+        $serviceManager->get('config')->willReturn($config);
+        $serviceManager->get(AuthenticationMapper::class)->willReturn($authenticationMapper);
+        $serviceManager->get(UserMapper::class)->willReturn($userMapper);
+        $serviceManager->get(UserResetTokenMapper::class)->shouldNotBeCalled();
+
+        $this->__invoke($serviceManager, AuthenticationService::class)->shouldBeAnInstanceOf(AuthenticationService::class);
+    }
+
+    public function it_resolves_secure_cookies_through_a_callback(ServiceManager $serviceManager, AuthenticationMapper $authenticationMapper, UserMapper $userMapper)
+    {
+        $invoked = false;
+        $config = $this->minimalConfig();
+        $config['circlical']['user']['auth']['secure_cookies'] = function () use (&$invoked) {
+            $invoked = true;
+
+            return true;
+        };
+        $serviceManager->get('config')->willReturn($config);
+        $serviceManager->get(AuthenticationMapper::class)->willReturn($authenticationMapper);
+        $serviceManager->get(UserMapper::class)->willReturn($userMapper);
+
+        $this->__invoke($serviceManager, AuthenticationService::class)->shouldBeAnInstanceOf(AuthenticationService::class);
+        if (!$invoked) {
+            throw new \RuntimeException('The secure_cookies callback was not invoked');
+        }
+    }
+
+    public function it_rejects_secure_cookie_callbacks_that_do_not_return_booleans(ServiceManager $serviceManager)
+    {
+        $config = $this->minimalConfig();
+        $config['circlical']['user']['auth']['secure_cookies'] = function () {
+            return 'yes';
+        };
+        $serviceManager->get('config')->willReturn($config);
+
+        $this->shouldThrow(\RuntimeException::class)->during('__invoke', [$serviceManager, AuthenticationService::class]);
+    }
+
+    private function minimalConfig(): array
+    {
+        return [
+            'circlical' => [
+                'user' => [
+                    'providers' => [],
+                    'auth' => [
+                        'crypto_key' => 'sfZGFm1rCc7TgPr9aly3WOtAfbEOb/VafB8L3velkd0=',
+                        'transient' => false,
+                    ],
+                ],
+            ],
+        ];
     }
 }

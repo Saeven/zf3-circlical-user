@@ -62,4 +62,12 @@ class AuthenticationPluginSpec extends ObjectBehavior
         $authenticationService->getIdentity()->willReturn($user);
         $this->requireIdentity()->shouldBe($user);
     }
+
+    public function it_delegates_permission_checks_to_the_access_service($accessService)
+    {
+        $accessService->isAllowed('reports', 'view')->shouldBeCalled()->willReturn(true);
+        $accessService->isAllowed('reports', 'delete')->shouldBeCalled()->willReturn(false);
+        $this->isAllowed('reports', 'view')->shouldBe(true);
+        $this->isAllowed('reports', 'delete')->shouldBe(false);
+    }
 }

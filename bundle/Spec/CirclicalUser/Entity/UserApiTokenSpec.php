@@ -44,4 +44,27 @@ class UserApiTokenSpec extends ObjectBehavior
     {
         $this->getUuid()->toString()->shouldBeLike($this->getToken());
     }
+
+    function it_can_remove_individual_scopes()
+    {
+        $this->addScope(5);
+        $this->hasScope(7)->shouldBe(true);
+        $this->removeScope(2);
+        $this->hasScope(2)->shouldBe(false);
+        $this->hasScope(5)->shouldBe(true);
+    }
+
+    function it_exposes_its_user(UserInterface $user)
+    {
+        $this->getUser()->shouldBe($user);
+    }
+
+    function it_refuses_to_expose_a_missing_uuid()
+    {
+        $property = new \ReflectionProperty(UserApiToken::class, 'uuid');
+        $property->setAccessible(true);
+        $property->setValue($this->getWrappedObject(), null);
+        $this->shouldThrow(\RuntimeException::class)->during('getUuid');
+        $this->shouldThrow(\RuntimeException::class)->during('getToken');
+    }
 }

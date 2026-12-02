@@ -4,6 +4,7 @@ namespace Spec\CirclicalUser\Service;
 
 use CirclicalUser\Entity\Authentication;
 use CirclicalUser\Entity\UserResetToken;
+use CirclicalUser\Exception\AuthenticationDataException;
 use CirclicalUser\Exception\InvalidResetTokenException;
 use CirclicalUser\Exception\PasswordResetProhibitedException;
 use CirclicalUser\Exception\PersistedUserRequiredException;
@@ -632,5 +633,70 @@ class AuthenticationServiceSpec extends ObjectBehavior
         $this->shouldThrow(InvalidResetTokenException::class)->during('changePasswordWithRecoveryToken', [$user, 1, 'tokenstring', 'newpassword']);
     }
 
+    public function it_exposes_its_password_checker()
+    {
+        $this->getPasswordChecker()->shouldBeAnInstanceOf(PasswordNotChecked::class);
+    }
 
+    public function it_forwards_relaxed_token_validation_settings(User $user, UserResetToken $token, UserResetTokenMapper $tokenMapper, AuthenticationMapper $authenticationMapper)
+    {
+        $this->setValidateFingerprint(false);
+        $this->setValidateIp(false);
+
+        $token->isValid($this->authenticationData, 'tokenstring', Argument::any(), false, false)->shouldBeCalled()->willReturn(true);
+        $tokenMapper->get(1)->willReturn($token);
+        $token->setStatus(UserResetTokenInterface::STATUS_USED)->shouldBeCalled();
+        $tokenMapper->update($token)->shouldBeCalled();
+        $authenticationMapper->update(Argument::type(AuthenticationRecordInterface::class))->shouldBeCalled();
+
+        $this->changePasswordWithRecoveryToken($user, 1, 'tokenstring', 'newpassword');
+    }
+
+    public function it_refuses_email_logins_for_users_without_authentication_records($userMapper, User $authless)
+    {
+        $userMapper->findByEmail('authless@circlical.com')->willReturn($authless);
+        $authless->getAuthenticationRecord()->willReturn(null);
+        $this->shouldThrow(UserWithoutAuthenticationRecordException::class)->during('authenticate', ['authless@circlical.com', 'abc']);
+    }
+
+    public function it_refuses_email_logins_whose_authentication_record_belongs_to_someone_else($userMapper, User $impostor)
+    {
+        $userMapper->findByEmail('impostor@circlical.com')->willReturn($impostor);
+        $impostor->getAuthenticationRecord()->willReturn($this->authenticationData);
+        $this->shouldThrow(AuthenticationDataException::class)->during('authenticate', ['impostor@circlical.com', 'abc']);
+        $this->hasIdentity()->shouldBe(false);
+    }
+
+    public function it_upgrades_outdated_password_hashes_on_login(AuthenticationMapper $authenticationMapper, User $user)
+    {
+        $legacyHash = password_hash('abc', PASSWORD_BCRYPT, ['cost' => 4]);
+        $legacyAuth = new Authentication($user->getWrappedObject(), 'legacy', $legacyHash, base64_encode(KeyFactory::generateEncryptionKey()->getRawKeyMaterial()));
+        $authenticationMapper->findByUsername('legacy')->willReturn($legacyAuth);
+        $authenticationMapper->update($legacyAuth)->shouldBeCalled();
+
+        $this->authenticate('legacy', 'abc');
+
+        if ($legacyAuth->getHash() === $legacyHash || password_needs_rehash($legacyAuth->getHash(), PASSWORD_DEFAULT) || !password_verify('abc', $legacyAuth->getHash())) {
+            throw new \RuntimeException('The outdated password hash was not upgraded');
+        }
+    }
+
+    public function it_wont_change_usernames_for_users_without_authentication_records(User $authless)
+    {
+        $authless->getAuthenticationRecord()->willReturn(null);
+        $this->shouldThrow(UserWithoutAuthenticationRecordException::class)->during('changeUsername', [$authless, 'whoever']);
+    }
+
+    public function it_wont_verify_passwords_for_users_without_authentication_records(User $authless)
+    {
+        $authless->getId()->willReturn(9);
+        $authless->getAuthenticationRecord()->willReturn(null);
+        $this->shouldThrow(UserWithoutAuthenticationRecordException::class)->during('verifyPassword', [$authless, 'abc']);
+    }
+
+    public function it_wont_register_a_second_authentication_record_for_a_user($authenticationMapper, $user)
+    {
+        $authenticationMapper->save(Argument::any())->shouldNotBeCalled();
+        $this->shouldThrow(\LogicException::class)->during('registerAuthenticationRecord', [$user, 'another', 'password']);
+    }
 }
