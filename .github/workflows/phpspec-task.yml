@@ -6,39 +6,34 @@ jobs:
   phpspec-tests:
     runs-on: ${{ matrix.operating-system }}
     strategy:
+      fail-fast: false
       matrix:
-        operating-system: [ ubuntu-20.04 ]
-        php-versions: [ '8.1', '8.2', '8.3' ]
+        operating-system: [ ubuntu-22.04 ]
+        php-versions: [ '8.1', '8.2', '8.3', '8.4' ]
     name: Evaluate Behavior, ${{ matrix.php-versions }} on ${{ matrix.operating-system }}
     steps:
       # Get the source code
       - name: Checkout
-        uses: actions/checkout@v2
+        uses: actions/checkout@v4
       # Prepare PHP
       - name: Install PHP
         uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php-versions }}
           extensions: xdebug
-        env:
-          fail-fast: false
-      # Composer Install
+          tools: composer:v2
+      # Composer Install, on the same PHP that runs the specs
       - name: Composer Install
-        uses: php-actions/composer@v5
-        with:
-          php_version: ${{ matrix.php-versions }}
-          dev: yes
-          interaction: no
-          args: --prefer-source
-          version: 2
+        run: composer install --no-interaction --no-progress --prefer-dist
       # Execute PHPSpec
       - name: Execute PHPSpec
         run: XDEBUG_MODE=coverage vendor/bin/phpspec --config=phpspec.yml run
       # Push Coverage
       - name: Push Coverage
-        env:
-          CODACY_PROJECT_TOKEN: ${{ secrets.CODACY_PROJECT_TOKEN }}
-        run: vendor/bin/codacycoverage clover build/coverage.xml
+        uses: codacy/codacy-coverage-reporter-action@v1
+        with:
+          project-token: ${{ secrets.CODACY_PROJECT_TOKEN }}
+          coverage-reports: build/coverage.xml
 
 
 

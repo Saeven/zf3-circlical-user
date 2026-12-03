@@ -59,4 +59,15 @@ class UserAtomMapperSpec extends ObjectBehavior
         $entityRepository->findBy(['key' => 'abc', 'value' => '123'])->willReturn([]);
         $this->search('abc', '123');
     }
+
+    function it_returns_null_for_missing_atoms(UserInterface $user, EntityRepository $entityRepository, EntityManager $entityManager)
+    {
+        $entityRepository->findOneBy([
+            'user' => $user,
+            'key' => 'missing',
+        ])->willReturn(null);
+
+        $entityManager->detach(Argument::any())->shouldNotBeCalled();
+        $this->getAtom($user, 'missing')->shouldBe(null);
+    }
 }

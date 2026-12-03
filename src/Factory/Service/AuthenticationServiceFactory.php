@@ -28,7 +28,7 @@ class AuthenticationServiceFactory implements FactoryInterface
         $authMapper = $userConfig['providers']['auth'] ?? AuthenticationMapper::class;
         $resetTokenProvider = null;
 
-        if (isset($userConfig['auth']['password_reset_tokens']['enabled'])) {
+        if (!empty($userConfig['auth']['password_reset_tokens']['enabled'])) {
             $resetTokenProvider = $userConfig['providers']['reset'] ?? UserResetTokenMapper::class;
         }
 
@@ -52,8 +52,8 @@ class AuthenticationServiceFactory implements FactoryInterface
             $userConfig['auth']['transient'],
             $secure,
             $container->get(PasswordCheckerInterface::class),
-            $userConfig['password_reset_tokens']['validate_fingerprint'] ?? true,
-            $userConfig['password_reset_tokens']['validate_ip'] ?? false,
+            $userConfig['auth']['password_reset_tokens']['validate_fingerprint'] ?? $userConfig['password_reset_tokens']['validate_fingerprint'] ?? true,
+            $userConfig['auth']['password_reset_tokens']['validate_ip'] ?? $userConfig['password_reset_tokens']['validate_ip'] ?? false,
             $userConfig['auth']['samesite_policy'] ?? 'None',
             $userConfig['auth']['cookie_duration'] ?? 2629743
         );

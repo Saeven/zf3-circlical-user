@@ -32,6 +32,7 @@ use function implode;
 use function in_array;
 use function json_decode;
 use function json_encode;
+use function time;
 
 use const JSON_THROW_ON_ERROR;
 
@@ -173,6 +174,12 @@ class UserResetToken implements UserResetTokenInterface
             }
 
             if ($json['userId'] !== $authenticationRecord->getUserId()) {
+                throw new InvalidResetTokenException();
+            }
+
+            // the timestamp is authenticated by the encryption, so it can't be pushed forward by the bearer
+            $age = time() - (int) $json['timestamp'];
+            if ($age < 0 || $age > UserResetTokenInterface::MAX_AGE_SECONDS) {
                 throw new InvalidResetTokenException();
             }
 

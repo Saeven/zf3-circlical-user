@@ -3,6 +3,7 @@
 namespace Spec\CirclicalUser\Listener;
 
 use CirclicalUser\Listener\AccessListener;
+use CirclicalUser\Provider\DenyStrategyInterface;
 use CirclicalUser\Service\AccessService;
 use PhpSpec\ObjectBehavior;
 use Prophecy\Argument;
@@ -253,5 +254,111 @@ class AccessListenerSpec extends ObjectBehavior
         $event->setName(MvcEvent::EVENT_DISPATCH_ERROR)->shouldBeCalled();
 
         $this->verifyAccess($event);
+    }
+
+    public function it_ignores_events_without_a_route_match(MvcEvent $event, $accessService)
+    {
+        $event->getRouteMatch()->willReturn(null);
+        $accessService->requiresAuthentication(Argument::any(), Argument::any())->shouldNotBeCalled();
+        $event->setError(Argument::any())->shouldNotBeCalled();
+        $this->verifyAccess($event);
+    }
+
+    public function it_lets_public_actions_through_without_checking_the_user(MvcEvent $event, RouteMatch $match, $accessService)
+    {
+        $accessService->requiresAuthentication(self::CONTROLLER_INDEX, 'public')->willReturn(false);
+        $accessService->hasUser()->shouldNotBeCalled();
+        $match->getParam('controller')->willReturn(self::CONTROLLER_INDEX);
+        $match->getParam('action')->willReturn('public');
+        $match->getParam('middleware')->willReturn(null);
+        $event->getRouteMatch()->willReturn($match);
+        $event->setError(Argument::any())->shouldNotBeCalled();
+
+        $this->verifyAccess($event);
+    }
+
+    public function it_lets_middleware_through_when_every_handler_is_accessible(MvcEvent $event, RouteMatch $match, $accessService)
+    {
+        $accessService->canAccessController(self::CONTROLLER_MIDDLEWARE_1)->willReturn(true);
+        $accessService->canAccessController(self::CONTROLLER_MIDDLEWARE_2)->willReturn(true);
+        $accessService->hasUser()->shouldNotBeCalled();
+        $match->getParam('controller')->willReturn(null);
+        $match->getParam('action')->willReturn(null);
+        $match->getParam('middleware')->willReturn([self::CONTROLLER_MIDDLEWARE_1, self::CONTROLLER_MIDDLEWARE_2]);
+        $event->getRouteMatch()->willReturn($match);
+        $event->setError(Argument::any())->shouldNotBeCalled();
+
+        $this->verifyAccess($event);
+    }
+
+    public function it_requires_a_controller_action_pair_or_middleware(MvcEvent $event, RouteMatch $match)
+    {
+        $match->getParam('controller')->willReturn(self::CONTROLLER_INDEX);
+        $match->getParam('action')->willReturn(null);
+        $match->getParam('middleware')->willReturn(null);
+        $event->getRouteMatch()->willReturn($match);
+
+        $this->shouldThrow(\LogicException::class)->during('verifyAccess', [$event]);
+    }
+
+    public function it_defers_to_a_deny_strategy_that_handles_the_denial(MvcEvent $event, RouteMatch $match, DenyStrategyInterface $denyStrategy, $accessService)
+    {
+        $this->beConstructedWith($accessService, $denyStrategy);
+        $accessService->requiresAuthentication(self::CONTROLLER_ADMIN, 'index')->willReturn(true);
+        $accessService->hasUser()->willReturn(false);
+        $match->getParam('controller')->willReturn(self::CONTROLLER_ADMIN);
+        $match->getParam('action')->willReturn('index');
+        $match->getParam('middleware')->willReturn(null);
+        $event->getRouteMatch()->willReturn($match);
+
+        $denyStrategy->handle($event, AccessService::ACCESS_UNAUTHORIZED)->shouldBeCalled()->willReturn(true);
+        $event->setError(Argument::any())->shouldNotBeCalled();
+        $event->setName(Argument::any())->shouldNotBeCalled();
+
+        $this->verifyAccess($event);
+    }
+
+    public function it_flags_the_error_without_triggering_when_the_target_is_not_an_application(
+        MvcEvent $event,
+        RouteMatch $match,
+        DenyStrategyInterface $denyStrategy,
+        $accessService
+    ) {
+        $this->beConstructedWith($accessService, $denyStrategy);
+        $accessService->requiresAuthentication(self::CONTROLLER_ADMIN, 'index')->willReturn(true);
+        $accessService->hasUser()->willReturn(true);
+        $accessService->getRoles()->willReturn(['user', 'editor']);
+        $match->getParam('controller')->willReturn(self::CONTROLLER_ADMIN);
+        $match->getParam('action')->willReturn('index');
+        $match->getParam('middleware')->willReturn(null);
+        $match->getMatchedRouteName()->willReturn('admin');
+        $event->getRouteMatch()->willReturn($match);
+        $event->getTarget()->willReturn(null);
+
+        $denyStrategy->handle($event, AccessService::ACCESS_DENIED)->shouldBeCalled()->willReturn(false);
+        $event->setError(AccessService::ACCESS_DENIED)->shouldBeCalled();
+        $event->setParam('route', 'admin')->shouldBeCalled();
+        $event->setParam('controller', self::CONTROLLER_ADMIN)->shouldBeCalled();
+        $event->setParam('action', 'index')->shouldBeCalled();
+        $event->setParam('roles', 'user,editor')->shouldBeCalled();
+        $event->setName(MvcEvent::EVENT_DISPATCH_ERROR)->shouldBeCalled();
+
+        $this->verifyAccess($event);
+    }
+
+    public function it_answers_unauthorized_errors_with_a_401(MvcEvent $event, Response $mvcResponse)
+    {
+        unset($_SERVER['HTTP_X_REQUESTED_WITH']);
+        $event->getParams()->willReturn([]);
+        $event->getResponse()->willReturn($mvcResponse);
+        $event->getError()->willReturn(AccessService::ACCESS_UNAUTHORIZED);
+
+        $mvcResponse->setStatusCode(401)->shouldBeCalled();
+        $event->setResponse($mvcResponse)->shouldBeCalled();
+        $event->setViewModel(Argument::that(function ($model) {
+            return $model instanceof ViewModel && $model->getTemplate() === 'user/401';
+        }))->shouldBeCalled();
+
+        $this->onDispatchError($event);
     }
 }

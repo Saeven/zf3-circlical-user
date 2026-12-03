@@ -104,6 +104,7 @@ class AccessService
             throw new UserRequiredException("An user object with a persisted ID is required for access management.");
         }
         $this->user = $user;
+        $this->userRoles = null; // roles are compiled per user; never carry them across a user change
     }
 
     public function hasUser(): bool
@@ -424,9 +425,13 @@ class AccessService
 
     public function isAllowedByResourceClass(string $resourceClass, string $action): bool
     {
+        if ($this->isSuperAdmin()) {
+            return true;
+        }
+
         $examinedActions = $this->groupPermissions->getResourcePermissionsByClass($resourceClass);
         foreach ($examinedActions as $groupPermission) {
-            if ($groupPermission->can($action)) {
+            if ($groupPermission->can($action) && $this->hasRole($groupPermission->getRole())) {
                 return true;
             }
         }
@@ -461,7 +466,8 @@ class AccessService
     }
 
     /**
-     * List allowed resource IDs by class
+     * List allowed resource IDs by class, considering only grants made to roles the current user holds
+     * (hierarchically).  Superadmins see every resource ID that has a group grant.
      *
      * @return array Array of IDs whose class was $resourceClass
      */
@@ -471,6 +477,9 @@ class AccessService
         $permitted = [];
         foreach ($permissions as $permission) {
             if (!$action || $permission->can($action)) {
+                if (!$this->isSuperAdmin() && !$this->hasRole($permission->getRole())) {
+                    continue;
+                }
                 $permitted[] = $permission->getResourceId();
             }
         }
