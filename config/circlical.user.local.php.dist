@@ -36,15 +36,11 @@ return [
 
 
             /*
-             * You can uncomment this to enforce password strength using the Paragon passwdqc implementation.
-             * Install the required library with "composer require paragonie/passwdqc", see composer.json for more
+             * Uncomment to enforce password strength using zxcvbn ("composer require bjeavons/zxcvbn-php"), or
+             * point it at your own CirclicalUser\Provider\PasswordCheckerInterface implementation.
              *
              * This will cause the storage and reset flows to throw WeakPasswordExceptions if weak input is passed in.
              */
-            //'password_strength_checker' => \CirclicalUser\Service\PasswordChecker\Passwdqc::class,
-
-            // or
-
             //'password_strength_checker' => [
             //    'implementation' => \CirclicalUser\Service\PasswordChecker\Zxcvbn::class,
             //    'config' => [
