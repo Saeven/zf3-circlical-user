@@ -1,249 +1,400 @@
-# Authentication, Identity, and RBAC for the Laminas Framework
+# CirclicalUser: Authentication, RBAC, and Access Control for Laminas MVC
 
-[![Codacy Badge](https://app.codacy.com/project/badge/Grade/ed8e71ca6eb04fc080c8e64af51629b9)](https://www.codacy.com/gh/Saeven/zf3-circlical-user/dashboard?utm_source=github.com&amp;utm_medium=referral&amp;utm_content=Saeven/zf3-circlical-user&amp;utm_campaign=Badge_Grade)
-[![Codacy Badge](https://app.codacy.com/project/badge/Coverage/ed8e71ca6eb04fc080c8e64af51629b9)](https://www.codacy.com/gh/Saeven/zf3-circlical-user/dashboard?utm_source=github.com&utm_medium=referral&utm_content=Saeven/zf3-circlical-user&utm_campaign=Badge_Coverage)
 [![Latest Stable Version](https://poser.pugx.org/saeven/zf3-circlical-user/v/stable)](https://packagist.org/packages/saeven/zf3-circlical-user)
 [![Total Downloads](https://poser.pugx.org/saeven/zf3-circlical-user/downloads)](https://packagist.org/packages/saeven/zf3-circlical-user)
+[![PHP Version](https://img.shields.io/packagist/dependency-v/saeven/zf3-circlical-user/php)](https://packagist.org/packages/saeven/zf3-circlical-user)
+[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](LICENSE.md)
+[![Codacy Grade](https://app.codacy.com/project/badge/Grade/ed8e71ca6eb04fc080c8e64af51629b9)](https://www.codacy.com/gh/Saeven/zf3-circlical-user/dashboard)
+[![Codacy Coverage](https://app.codacy.com/project/badge/Coverage/ed8e71ca6eb04fc080c8e64af51629b9)](https://www.codacy.com/gh/Saeven/zf3-circlical-user/dashboard)
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=Saeven_zf3-circlical-user&metric=alert_status)](https://sonarcloud.io/dashboard?id=Saeven_zf3-circlical-user)
-[![Gitter](https://badges.gitter.im/gitterHQ/gitter.svg)](https://gitter.im/Circlical/zf3-circlical-user?utm_source=badge&utm_medium=badge&utm_campaign=pr-badge)
 
-Plug and play authentication, roles, resource, and action control for Laminas.
+**CirclicalUser** is a drop-in **user authentication, role-based access control (RBAC), and
+permissions module for Laminas MVC** (formerly Zend Framework 3). It gives your PHP 8 application
+secure cookie-based login, controller and action guards, resource-level ACL permissions, password
+reset, and API tokens, with first-class **Doctrine ORM** support out of the box.
 
-Quickly Installs:
+```php
+// Log a user in
+$user = $this->auth()->authenticate($emailOrUsername, $password);
 
-- cookie based authentication (using halite and its authenticated encryption)
-- role-based access control (RBAC) with guards at the controller and action level
-- user-based access control to complement RBAC
-- resource-based permissions, giving you 'resource' and 'verb' control at the role and user level, e.g. (all administrators can 'add' a server, only Pete can 'delete')
+// Check a permission on any resource
+if ($this->auth()->isAllowed($server, 'shutdown')) { /* ... */ }
+```
 
-You can see it in action, in this [ready-to-use skeleton](https://github.com/Saeven/laminas-mvc-skeleton).
+See it running in the [ready-to-use Laminas MVC skeleton](https://github.com/Saeven/laminas-mvc-skeleton).
 
-### Missive
+## Contents
 
-Sure - there are other Authentication, ACL, and User modules out there. This one comes with out-of-the-box support for **Doctrine** - just plug in your user entity and go.
+- [Features](#features)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Authentication: login, logout, and registration](#authentication-login-logout-and-registration)
+- [Password reset (forgot password)](#password-reset-forgot-password)
+- [Password strength checking](#password-strength-checking)
+- [Roles](#roles)
+- [Guards: controller, action, and middleware access control](#guards-controller-action-and-middleware-access-control)
+- [Resources and permissions (ACL)](#resources-and-permissions-acl)
+- [User API tokens](#user-api-tokens)
+- [View helpers](#view-helpers)
+- [Deny strategies](#deny-strategies)
+- [Cookie security](#cookie-security)
+- [Composer tune-ups](#composer-tune-ups)
+- [FAQ](#faq)
+- [Security](#security)
+- [License](#license)
 
-Authentication is persisted using cookies, meaning no session usage at all. This was done because I develop for circumstances where this is preferable, removing any need for complex or error-prone solutions for session management on an EC2 auto-scale group for example.
+## Features
 
-Lastly, authenticated encryption is handled using the well-trusted [Halite](https://github.com/paragonie/halite), and password hashing is properly done with PHP's new password functions.
-[Feedback always solicited on r/php.](https://www.reddit.com/r/PHP/comments/4r84jn/need_reviews_of_cookiebased_authentication_service/). If you are a paranoid fellow like me, this library should serve well!
+- **Session-less, cookie-based authentication** encrypted with
+  [Halite](https://github.com/paragonie/halite) (libsodium authenticated encryption). There's no
+  server-side session store to share, so it works out of the box behind load balancers and in
+  auto-scaling groups.
+- **Secure password storage** using PHP's native `password_hash()` / `password_verify()`, with
+  automatic rehashing when the algorithm changes.
+- **Role-based access control (RBAC)** with hierarchical roles stored in your database.
+- **Guards** at the controller, action, and middleware level, configured in plain PHP arrays.
+- **Resource and action permissions (ACL)** for roles and individual users, e.g. *all
+  administrators can `add` a server, but only Pete can `delete` one*.
+- **Password reset tokens** with expiry, attempt limits, and optional browser-fingerprint and IP
+  validation.
+- **User API tokens** with bit-flag scopes and usage tracking.
+- **Pluggable password strength checking** (zxcvbn support included).
+- **Pluggable deny strategies**, so you decide what happens when access is refused.
+- **Doctrine ORM entities and mappers included**, or bring your own storage via provider interfaces.
+- **Deny-first by design:** everything you configure is an *allow* grant.
 
-This library works on a deny-first basis. Everything defined by its parts below, are 'allow' grants.
+## Requirements
 
-## User Authentication
+| CirclicalUser | PHP             | Laminas MVC | Doctrine ORM |
+| ------------- | --------------- | ----------- | ------------ |
+| 1.x           | 8.0.12 – 8.4    | ^3.3        | ^2.10        |
 
-The module provides full identity/auth management, starting at the user-level. A design goal was to connect this to registration or login processes with little more than one-liners.
+Halite `~5.1 | ~5.2` (and therefore `ext-sodium`) is required.
 
-#### Login
+## Installation
 
-Validate your submitted Login form, and then execute this to get your user through the door:
+```bash
+composer require saeven/zf3-circlical-user
+```
 
-    $user = $this->auth()->authenticate( $emailOrUsername, $password );
+Then follow the guide for your setup:
 
-Successful authentication, will drop cookies that satisfy subsequent identity retrieval.
+- **Using Doctrine ORM?** Follow the [Doctrine installation guide](INSTALL_DOCTRINE.md). This is
+  the quickest path: point the module at your `User` entity and you're done.
+- **Using your own storage?** Follow the [custom providers guide](INSTALL_CUSTOM.md).
 
-#### Logout
+A sample Doctrine `User` entity is available in [`bundle/User.php.sample`](bundle/User.php.sample).
 
-Trash cookies and regenerate the session key for that user, using this command:
+## Authentication: login, logout, and registration
 
-     $this->auth()->clearIdentity();
+The `auth()` controller plugin covers the common flows in one line each.
 
-## Pluggable Deny Strategy
+### Login
 
-Someone trying to do something they shouldn't? It's easy to control what happens with a pluggable DenyStrategy. Create a class that implements DenyStrategyInterface and plug it into your config. This module comes with a default **RedirectStrategy** that will send users to a login page, if the
-problem was that there was no auth, and it wasn't an XHTTP request. Easy to use, you'd configure it like so:
+Validate your login form, then:
 
-    'deny_strategy' => [
+```php
+$user = $this->auth()->authenticate($emailOrUsername, $password);
+```
 
-        'class' => \CirclicalUser\Strategy\RedirectStrategy::class,
+On success, encrypted authentication cookies are set, and later requests resolve the identity
+automatically:
 
-        'options' => [
-            'controller' => \Application\Controller\LoginController::class,
-            'action' => 'index',
-        ],
+```php
+$user = $this->auth()->getIdentity();      // ?UserInterface
+$user = $this->auth()->requireIdentity();  // throws UserRequiredException if logged out
+```
+
+### Logout
+
+Clears the cookies and rotates the user's session key, invalidating any other copies of the
+cookie:
+
+```php
+$this->auth()->clearIdentity();
+```
+
+### Registration
+
+Each user needs an authentication record. To create one **and** log the user in, for example at
+the end of a sign-up flow:
+
+```php
+// From a controller
+$this->auth()->create($user, $usernameOrEmail, $password);
+
+// Or from a service
+$container->get(AuthenticationService::class)->create($user, $usernameOrEmail, $password);
+```
+
+To create the authentication record **without** logging the user in:
+
+```php
+$container->get(AuthenticationService::class)
+    ->registerAuthenticationRecord($user, $username, $password);
+```
+
+## Password reset (forgot password)
+
+Password reset is disabled by default. Enable it in config:
+
+```php
+'auth' => [
+    'password_reset_tokens' => [
+        'enabled' => true,
+        'validate_fingerprint' => true, // token must be redeemed from the same browser
+        'validate_ip' => false,         // token must be redeemed from the same IP
     ],
+],
+```
 
-Writing your own should be very simple, see provided tests.
+Then issue a token and email it to the user:
 
-## Pluggable Password Strength Checker
+```php
+$token = $authenticationService->createRecoveryToken($user);
 
-You can use the built-in support for [paragonie/passwdqc](https://github.com/paragonie/passwdqc) by uncommenting the password_strength_checker config key. You can also roll your own if you have more complex needs; uncomment the key and specify your own implementation
-of [PasswordCheckerInterface](src/CirclicalUser/Provider/PasswordCheckerInterface.php). This will cause the password input routines to throw WeakPasswordExceptions when weak input is received.
+$link = sprintf(
+    'https://example.com/reset?id=%d&token=%s',
+    $token->getId(),
+    urlencode($token->getToken())
+);
+```
 
-Configuration of the password checker can be done two ways:
+When the user follows the link:
 
-#### Class without options
+```php
+$authenticationService->changePasswordWithRecoveryToken($user, $tokenId, $tokenString, $newPassword);
+```
 
-    'password_strength_checker' => \CirclicalUser\Service\PasswordChecker\Passwdqc::class,
+Tokens expire after an hour and are single-use. Outstanding tokens are invalidated whenever a new
+one is issued. Too many requests throw `TooManyRecoveryAttemptsException`.
 
-#### Class with options
+## Password strength checking
 
-    'password_strength_checker' => [
-        'implementation' => \CirclicalUser\Service\PasswordChecker\Zxcvbn::class,
-        'config' => [
-            'required_strength' => 3,
-        ],
+Set `password_strength_checker` to make password creation and reset throw a
+`WeakPasswordException` on weak input. A [zxcvbn](https://github.com/bjeavons/zxcvbn-php) checker
+is included:
+
+```bash
+composer require bjeavons/zxcvbn-php
+```
+
+```php
+'password_strength_checker' => [
+    'implementation' => \CirclicalUser\Service\PasswordChecker\Zxcvbn::class,
+    'config' => [
+        'required_strength' => 3,
     ],
+],
+```
 
-## Creating Access For Your Users
+To use your own rules, implement
+[`PasswordCheckerInterface`](src/Provider/PasswordCheckerInterface.php) and pass the class name:
 
-Your app needs to be modified to create a distinct auth record for each user. It's very simple.
-
-#### create & authenticate
-
-During user registration routines, you probably want to create the records and also log them in. To accomplish this, you can use the helper or the 'create' method on AccessService.
-
-From a Controller, you can use the auth plugin:
-
-     $this->auth()->create(User $user, string $usernameOrEmail, string $password); // controller helper
-
-or, the AuthenticationService:
-
-    $container->get(AuthenticationService::class)->create($user, $usernameOrEmail, $password);
-
-#### create only
-
-Otherwise, if you simply want to create a user auth record but not log them in, use:
-
-    $container->get(AuthenticationService::class)->registerAuthenticationRecord(User $user, string $username, string $password)
+```php
+'password_strength_checker' => \Application\Security\MyPasswordChecker::class,
+```
 
 ## Roles
 
-Your users belong to hierarchical roles that are configured in the database.  *The default guest user, is group-less.*  
-Roles are used to restrict access to **controllers**, **actions**, or **resources**.
+Users belong to **hierarchical roles** stored in your database. Roles restrict access to
+**controllers**, **actions**, and **resources**. Guests (no authenticated user) have no role.
 
-## Guards
+You can optionally configure a **super-admin role** that passes every check:
 
-Guards are conditions on **controllers** & **actions** -- or **middleware** -- that examine **group** or **user** privileges to permit/decline attempted access. It works very similarly to [BjyAuthorize](https://github.com/bjyoungblood/BjyAuthorize)
-(a great module I used for years).
-
-Configuring guards is very simple. Your module's config would look like so:
-
-     return [
-        'circlical' => [
-            'user' => [
-                'guards' => [
-                    'ModuleName' => [
-                        "controllers" => [
-                            \Application\Controller\IndexController::class => [
-                                'default' => [], // anyone can access
-                            ],
-                            \Application\Controller\MemberController::class => [
-                                'default' => ['user'], // specific role access
-                            ],
-                            \Application\Controller\AdminController::class => [
-                                'default' => ['admin'],
-                                'actions' => [  // action-level guards
-                                    'list' => [ 'user' ], // role 'user' can access 'listAction' on AdminController
-                                ],
-                            ],
-                            \Application\Controller\ComplexController::class => [
-                                'default' => ['user'],
-                                'actions' => [  // action-level guards
-                                    'save' => [
-                                        AccessService::GUARD_ACTION => 'save',      // you can lean on action/resource rules as well
-                                        AccessService::GUARD_RESOURCE => 'complex', // which call 'isAllowed' on AccessService
-                                    ],
-                                    'delete' => [
-                                        AccessService::GUARD_ROLE => 'admin',       // it is also possible to override the role requirement
-                                        AccessService::GUARD_ACTION => 'save',
-                                        AccessService::GUARD_RESOURCE => 'complex',
-                                    ],
-                                ],
-                            ],
-                        ],
-                    ],
-                ],
-            ],
-        ],
-     ];   
-
-If you are defining access for [middleware route definitions](https://docs.zendframework.com/zend-mvc/middleware/#mapping-routes-to-middleware), then you don't need to configure the 'actions' section above. Further, the Module is then ignored, so you can place your middleware handler's class in any
-module; example:
-
-     return [
-        'circlical' => [
-            'user' => [
-                'guards' => [
-                    'Middleware' => [
-                        "controllers" => [
-                            \Application\Middleware\MiddlewareHandler::class => [
-                                'default' => [], // anyone can access
-                            ],
-                        ],
-                    ],
-                ],
-            ],
-        ],
-     ];  
-
-## Resources & Permissions
-
-Resources can be:
-
-* simple strings, or
-* anything you have that implements [ResourceInterface](src/CirclicalUser/Provider/ResourceInterface.php)
-
-Both these usages are valid from a controller:
-
-    $this->auth()->isAllowed('door','open');
-
-or if an object:
-
-    // server implements ResourceInterface
-    $server = $serverMapper->get(142);
-    $this->auth()->isAllowed($server,'shutdown');
-
-The AccessService is also similarly usable. See [AccessService tests](bundle/Spec/Service/AccessServiceSpec.php) for more usage examples.
-
-Granting a **role** a **permission** is done through the AccessService
-
-### User Permissions
-
-You can also give individual users, access to specific actions on resources as well. This library provides
-**Doctrine** entities and a mapper to make this happen -- but you could wire your own [UserPermissionProviderInterface](src/CirclicalUser/Provider/UserPermissionProviderInterface.php)
-very easily. In short, this lets the AccessService use the authenticated user to determine whether or not the logged-in individual can perform an action that supersedes what his role permissions otherwise grant. User Permissions are meant to be more permissive, not restrictive.
-
-### User API Tokens
-
-This module also provides a utility with which to generate UserApiToken objects. See tests for usage.
-
-Adding the mapping for this entity to your User entity is very trivial
-
-    /**
-     * @ORM\OneToMany(targetEntity="CirclicalUser\Entity\UserApiToken", mappedBy="user");
-     */
-    private $api_tokens;
-
-Pulling a token to perform your own logic with it, is done with UserApiTokenMapper, e.g.
-
-    $token = $this->userApiTokenMapper->get('d0cad39b-f269-405e-b3f9-d45b349c0587');
-
-When it is used/consumed, you can tag it:
-
-    $token->tagUse();
-
-Scope (as defined by your application) is defined with bit flags
-
-    $token->addScope(FooApi::SCOPE_QUERY);
-
-# Cookie Security
-
-You can configure whether or not your cookies should have the secure flag set to 'true' by adjusting the auth/secure_cookies configuration value. This value accepts a boolean or closure if you need to run a discovery method on your server, perhaps, for example, to check if the current request is
-coming through SSL.
-
-# Installation
-
-* Working with Doctrine? [Click Here](INSTALL_DOCTRINE.md)
-* Want to roll your own Providers? [Click Here](INSTALL_CUSTOM.md)
-
-# Composer Tune-Ups
-
-This package's dependency chain depends on `doctrine/doctrine-module`, which in turn depends on `laminas/laminas-cache`.
-
-Laminas cache is wired in a strange way, and might attempt to install a ton of problematic adapters (depending on your PHP version). It is recommended that you use composer's replace to keep that mess out of your application, like so:
-
+```php
+'access' => [
+    'superadmin' => [
+        'role_name' => 'superadmin',
+        'throw_exception_when_missing' => false,
+    ],
+],
 ```
-  "replace": {    
+
+## Guards: controller, action, and middleware access control
+
+Guards check a user's roles (or permissions) before a controller action or middleware runs. If
+you've used [BjyAuthorize](https://github.com/bjyoungblood/BjyAuthorize), this will feel familiar.
+
+```php
+use CirclicalUser\Service\AccessService;
+
+return [
+    'circlical' => [
+        'user' => [
+            'guards' => [
+                'Application' => [
+                    'controllers' => [
+                        \Application\Controller\IndexController::class => [
+                            'default' => [], // anyone, including guests
+                        ],
+                        \Application\Controller\MemberController::class => [
+                            'default' => ['user'], // the 'user' role only
+                        ],
+                        \Application\Controller\AdminController::class => [
+                            'default' => ['admin'],
+                            'actions' => [
+                                'list' => ['user'], // 'user' may access listAction
+                            ],
+                        ],
+                        \Application\Controller\ComplexController::class => [
+                            'default' => ['user'],
+                            'actions' => [
+                                // Defer to resource permissions (calls AccessService::isAllowed)
+                                'save' => [
+                                    AccessService::GUARD_ACTION => 'save',
+                                    AccessService::GUARD_RESOURCE => 'complex',
+                                ],
+                                // Override the role requirement and check a permission
+                                'delete' => [
+                                    AccessService::GUARD_ROLE => 'admin',
+                                    AccessService::GUARD_ACTION => 'save',
+                                    AccessService::GUARD_RESOURCE => 'complex',
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+    ],
+];
+```
+
+### Middleware guards
+
+For [middleware routes](https://docs.laminas.dev/laminas-mvc/middleware/), omit `actions`. The
+module key is ignored, so you can put the handler under any key:
+
+```php
+'guards' => [
+    'Middleware' => [
+        'controllers' => [
+            \Application\Middleware\MiddlewareHandler::class => [
+                'default' => [],
+            ],
+        ],
+    ],
+],
+```
+
+## Resources and permissions (ACL)
+
+A resource is either a **string**, or any object implementing
+[`ResourceInterface`](src/Provider/ResourceInterface.php).
+
+```php
+// String resource
+$this->auth()->isAllowed('door', 'open');
+
+// Object resource ($server implements ResourceInterface)
+$server = $serverMapper->get(142);
+$this->auth()->isAllowed($server, 'shutdown');
+```
+
+Grant **role** permissions through `AccessService`:
+
+```php
+$accessService->grantRoleAccess($adminRole, $server, 'shutdown');
+```
+
+### User permissions
+
+You can also grant individual users access to specific actions on resources. User permissions
+**add** to what a user's roles allow; they never take access away.
+
+```php
+$accessService->grantUserAccess($server, 'shutdown');
+$accessService->revokeUserAccess($server, 'shutdown');
+```
+
+Doctrine entities and a mapper are included. You can also implement
+[`UserPermissionProviderInterface`](src/Provider/UserPermissionProviderInterface.php) yourself.
+See the [`AccessService` specs](bundle/Spec/CirclicalUser/Service/AccessServiceSpec.php) for more
+examples.
+
+## User API tokens
+
+Issue API tokens tied to a user, with your own bit-flag scopes. Map the relationship on your `User`
+entity:
+
+```php
+use CirclicalUser\Entity\UserApiToken;
+use Doctrine\Common\Collections\Collection;
+use Doctrine\ORM\Mapping as ORM;
+
+#[ORM\OneToMany(targetEntity: UserApiToken::class, mappedBy: 'user', cascade: ['all'])]
+private Collection $apiTokens;
+```
+
+Then use it:
+
+```php
+$token = new UserApiToken($user, FooApi::SCOPE_QUERY);
+
+// Look up a token from a request
+$token = $userApiTokenMapper->get('d0cad39b-f269-405e-b3f9-d45b349c0587');
+
+$token->hasScope(FooApi::SCOPE_QUERY);
+$token->addScope(FooApi::SCOPE_WRITE);
+$token->tagUse(); // records last-used time and usage count
+```
+
+## View helpers
+
+```php
+<?php if ($this->hasRole('admin')): ?>
+    <a href="/admin">Admin</a>
+<?php endif; ?>
+
+<?php if ($this->canAccessController(\Application\Controller\ReportController::class)): ?>
+    <a href="/reports">Reports</a>
+<?php endif; ?>
+```
+
+`hasRole()` also accepts an array of role names.
+
+## Deny strategies
+
+A deny strategy decides what happens when access is refused. The included `RedirectStrategy`
+sends unauthenticated, non-XHR requests to your login page:
+
+```php
+'deny_strategy' => [
+    'class' => \CirclicalUser\Strategy\RedirectStrategy::class,
+    'options' => [
+        'controller' => \Application\Controller\LoginController::class,
+        'action' => 'index',
+    ],
+],
+```
+
+To write your own, implement [`DenyStrategyInterface`](src/Provider/DenyStrategyInterface.php).
+
+## Cookie security
+
+| Config key                 | Purpose                                                                 |
+| -------------------------- | ----------------------------------------------------------------------- |
+| `auth.crypto_key`          | Base64 Halite key. **Generate a unique key per environment.**           |
+| `auth.secure_cookies`      | `Secure` flag. Accepts a bool, or a closure for runtime detection.      |
+| `auth.samesite_policy`     | `Strict`, `Lax` (default), or `None` (requires secure cookies).         |
+| `auth.transient`           | `true` to expire cookies when the browser session ends.                 |
+
+Generate a key with:
+
+```php
+echo base64_encode(\ParagonIE\Halite\KeyFactory::generateEncryptionKey()->getRawKeyMaterial());
+```
+
+## Composer tune-ups
+
+`doctrine/doctrine-module` pulls in `laminas/laminas-cache`, which can install many storage
+adapters you don't need. You can exclude them with Composer's `replace`. Since this module
+handles authentication, you can usually exclude `laminas/laminas-authentication` too:
+
+```json
+"replace": {
+    "laminas/laminas-authentication": "*",
     "laminas/laminas-cache-storage-adapter-apc": "*",
     "laminas/laminas-cache-storage-adapter-apcu": "*",
     "laminas/laminas-cache-storage-adapter-blackhole": "*",
@@ -257,12 +408,44 @@ Laminas cache is wired in a strange way, and might attempt to install a ton of p
     "laminas/laminas-cache-storage-adapter-session": "*",
     "laminas/laminas-cache-storage-adapter-wincache": "*",
     "laminas/laminas-cache-storage-adapter-xcache": "*",
-    "laminas/laminas-cache-storage-adapter-zend-server": "*",
-  },
+    "laminas/laminas-cache-storage-adapter-zend-server": "*"
+}
 ```
 
-What's more, since you are using this library, you probably aren't using `laminas/laminas-authentication`, which is also installed by doctrine-module. You can go ahead and throw this line into your replace block as well:
+## FAQ
 
-```
-"laminas/laminas-authentication": "*",
-```
+### Does this work with Zend Framework 3?
+
+CirclicalUser targets **Laminas**, the successor to Zend Framework. The package name still
+includes `zf3` for historical reasons. If you're migrating from ZF3, use the
+[Laminas migration tool](https://docs.laminas.dev/migration/) first.
+
+### How does it compare to laminas-authentication, LmcUser, or BjyAuthorize?
+
+`laminas-authentication` provides authentication adapters only. LmcUser (formerly ZfcUser)
+focuses on user registration and login. BjyAuthorize provides ACL guards. CirclicalUser does
+authentication, RBAC guards, resource permissions, password reset, and API tokens in a single
+module, with Doctrine entities included.
+
+### Does it use PHP sessions?
+
+No. Identity is carried in encrypted, authenticated cookies, so you don't need a shared session
+store such as Redis or sticky sessions behind a load balancer.
+
+### Can I use it without Doctrine?
+
+Yes. Implement the provider interfaces in [`src/Provider`](src/Provider) and wire them up in
+config. See [INSTALL_CUSTOM.md](INSTALL_CUSTOM.md).
+
+### Does it support PHP 8.4?
+
+Yes. Version 1.x supports PHP 8.0.12 through 8.4.
+
+## Security
+
+Please report vulnerabilities privately. See [SECURITY.md](SECURITY.md) for supported versions and
+how to report.
+
+## License
+
+[Mozilla Public License 2.0](LICENSE.md).
