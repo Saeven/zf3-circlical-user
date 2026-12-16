@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CirclicalUser\Mapper;
 
 use CirclicalUser\Entity\UserResetToken;
+use CirclicalUser\Exception\InvalidResetTokenException;
 use CirclicalUser\Provider\AuthenticationRecordInterface;
 use CirclicalUser\Provider\UserResetTokenInterface;
 use CirclicalUser\Provider\UserResetTokenProviderInterface;
@@ -45,6 +46,37 @@ class UserResetTokenMapper extends AbstractDoctrineMapper implements UserResetTo
     public function get(int $tokenId): ?UserResetTokenInterface
     {
         return $this->getRepository()->findOneBy(['id' => $tokenId, 'status' => UserResetTokenInterface::STATUS_UNUSED]);
+    }
+
+    /**
+     * Claim a validated token before the password changes. Only one concurrent request can win.
+     *
+     * @throws InvalidResetTokenException When the token has already been consumed or invalidated.
+     */
+    public function update(object $entity): void
+    {
+        if (!$entity instanceof UserResetToken || !$entity->isUsed()) {
+            parent::update($entity);
+            return;
+        }
+
+        $affected = $this->getRepository()->createQueryBuilder('r')
+            ->update()
+            ->set('r.status', ':used')
+            ->where('r.id = :id')
+            ->andWhere('r.status = :unused')
+            ->setParameter('id', $entity->getId())
+            ->setParameter('unused', UserResetTokenInterface::STATUS_UNUSED)
+            ->setParameter('used', UserResetTokenInterface::STATUS_USED)
+            ->getQuery()
+            ->execute();
+
+        if ($affected !== 1) {
+            // Drop the in-memory USED status, so a later flush in this request cannot write it.
+            $this->getEntityManager()->refresh($entity);
+
+            throw new InvalidResetTokenException();
+        }
     }
 
     /**

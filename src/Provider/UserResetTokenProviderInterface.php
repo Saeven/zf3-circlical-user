@@ -24,5 +24,11 @@ interface UserResetTokenProviderInterface
 
     public function save(object $entity): void;
 
+    /**
+     * When consuming a reset token, atomically change its persisted status from UNUSED to USED.
+     * Throw \CirclicalUser\Exception\InvalidResetTokenException if another request claimed or invalidated it,
+     * and make sure the entity's in-memory USED status cannot be persisted afterwards.
+     * The service changes the password only after this operation succeeds.
+     */
     public function update(object $entity): void;
 }
