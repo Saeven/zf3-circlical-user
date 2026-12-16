@@ -39,7 +39,47 @@ Validate your submitted Login form, and then execute this to get your user throu
 
     $user = $this->auth()->authenticate( $emailOrUsername, $password );
 
-Successful authentication, will drop cookies that satisfy subsequent identity retrieval.
+Successful authentication sets cookies for subsequent identity checks. Handle
+`BadPasswordException` for all invalid credentials, including unknown usernames, unknown
+email addresses and accounts without a password record. Applications that previously
+caught only `NoSuchUserException` on login should update their exception handling.
+
+#### Application-managed sign-in checks
+
+Extend `CirclicalUser\Service\AuthenticationService` and **override its public `authenticate()`
+method**. The default implementation starts a session immediately after a valid password.
+The controller plugin forwards `$this->auth()->authenticate($username, $password)` to that
+method. Reject one-step login for every account that needs an additional factor. Calling
+`parent::authenticate()` for those accounts would skip the extra check.
+
+Register `CirclicalUser\Factory\Service\AuthenticationServiceFactory` under your subclass's
+fully qualified class name. Alias the base service and any custom service keys to that class
+so the plugin and your application share the same instance. On 0.3.x, registering the factory
+directly under any other name, such as `auth` or an interface name, emits an `E_USER_DEPRECATED`
+notice and builds the base service. **That fallback has no additional sign-in checks.** Use an
+alias for multi-step login. Abstract services are rejected.
+
+Use separate methods in the subclass to start and finish a multi-step login.
+
+1. Call protected `verifyCredentials($username, $password)` in the subclass. It returns the
+   authentication record and upgrades the password hash when necessary. It leaves the session
+   key, cookies and signed-in identity alone.
+2. Let your application choose and verify any additional factors. Bind the pending check to
+   the verified account and browser, expire it and consume it once. Never retain the password.
+3. Only after all checks pass, call protected `establishSession($record)` for that account.
+   Across requests, resolve the record from the server-side challenge. Never use an account ID
+   supplied by the browser to select the record.
+
+#### Which methods grant or restore a session?
+
+- `authenticate()` checks the password and starts a session. The plugin delegates to it.
+- `create()` registers a new account and signs it in directly, including through the plugin.
+  It bypasses `authenticate()`. For registrations that require a second factor, use
+  `registerAuthenticationRecord()` and complete the application's verification flow before
+  granting a session. Override or disable `create()` if those accounts can reach it.
+- `getIdentity()` restores an existing identity from validated cookies and can renew them.
+  `hasIdentity()` and the plugin's `requireIdentity()` also call it. These paths do not check
+  a password or call `authenticate()` again.
 
 #### Logout
 
@@ -228,8 +268,33 @@ Scope (as defined by your application) is defined with bit flags
 
 # Cookie Security
 
+Under `circlical.user.auth`, `cookie_duration` controls the sliding idle timeout and
+`max_session_age` limits total time since sign-in. `cookie_duration` defaults to 2,629,743
+seconds. When `max_session_age` is omitted, it is the larger of `cookie_duration` and
+2,629,743 seconds, so a longer idle window is never cut short. That also holds when the duration
+is changed at runtime with `setAuthenticationCookieDuration()`. Set `max_session_age` to enforce a
+fixed limit; an explicit value is never stretched. A `cookie_duration` of `0` means no idle
+timeout: the session then lasts until the absolute limit, whatever the activity.
+The absolute limit must be positive and also applies to transient cookies. Activity can
+renew the idle timeout only until the absolute deadline.
+
+Deploy this change to all servers together. Existing sessions end on the next request,
+so users must sign in again. New cookies preserve the original sign-in time across renewals.
+
 You can configure whether or not your cookies should have the secure flag set to 'true' by adjusting the auth/secure_cookies configuration value. This value accepts a boolean or closure if you need to run a discovery method on your server, perhaps, for example, to check if the current request is
 coming through SSL.
+
+# Password recovery
+
+With `auth.password_reset_tokens.validate_ip` enabled, both requests must have a valid,
+matching `REMOTE_ADDR`. The library ignores forwarding headers. Behind a reverse proxy,
+configure the web server to restore the client address only from trusted peers.
+
+The bundled Doctrine mapper claims a validated token before the password changes.
+Custom reset providers must implement the same guarantee in `update()` when the token is
+marked used. Change only the matching unused row and throw `InvalidResetTokenException` if
+the affected row count differs from one. A weak password leaves the token available.
+If password storage fails after a successful claim, the user must request a new token.
 
 # Installation
 
