@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Spec\CirclicalUser\Entity;
 
 use CirclicalUser\Entity\Authentication;
@@ -174,6 +176,18 @@ class UserResetTokenSpec extends ObjectBehavior
         $property->setValue($this->getWrappedObject(), $token);
 
         return $token;
+    }
+
+    /** In-memory tokens also respect consumption and invalidation. */
+    public function it_rejects_used_or_invalidated_tokens(AuthenticationRecordInterface $authenticationRecord): void
+    {
+        $token = $this->getToken();
+        $this->setStatus(UserResetTokenInterface::STATUS_USED);
+        $this->isUsed()->shouldBe(true);
+        $this->isValid($authenticationRecord, $token, '10.10.1.1', true, true)->shouldBe(false);
+        $this->setStatus(UserResetTokenInterface::STATUS_INVALID);
+        $this->isUsed()->shouldBe(false);
+        $this->isValid($authenticationRecord, $token, '10.10.1.1', true, true)->shouldBe(false);
     }
 
     function it_accepts_a_fresh_token(AuthenticationRecordInterface $authenticationRecord)

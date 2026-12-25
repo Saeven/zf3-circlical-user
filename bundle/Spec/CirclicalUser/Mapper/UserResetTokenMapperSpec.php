@@ -1,8 +1,11 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Spec\CirclicalUser\Mapper;
 
 use CirclicalUser\Entity\UserResetToken;
+use CirclicalUser\Exception\InvalidResetTokenException;
 use CirclicalUser\Mapper\UserResetTokenMapper;
 use CirclicalUser\Provider\AuthenticationRecordInterface;
 use CirclicalUser\Provider\UserResetTokenInterface;
@@ -82,5 +85,62 @@ class UserResetTokenMapperSpec extends ObjectBehavior
         $query->execute()->shouldBeCalled();
 
         $this->invalidateUnusedTokens($authenticationRecord);
+    }
+
+    /** Exactly one affected row grants permission to change the password. */
+    function it_accepts_the_first_claim(
+        EntityManager $entityManager,
+        EntityRepository $repository,
+        QueryBuilder $queryBuilder,
+        Query $query,
+        UserResetToken $token
+    ) {
+        $this->expectClaim($repository, $queryBuilder, $query, $token);
+        $query->execute()->shouldBeCalledOnce()->willReturn(1);
+        $entityManager->refresh($token)->shouldNotBeCalled();
+
+        $this->update($token);
+    }
+
+    /** Simulate another request winning after validation. The stale USED status must not reach a later flush. */
+    function it_refuses_a_lost_claim(
+        EntityManager $entityManager,
+        EntityRepository $repository,
+        QueryBuilder $queryBuilder,
+        Query $query,
+        UserResetToken $token
+    ) {
+        $this->expectClaim($repository, $queryBuilder, $query, $token);
+        $query->execute()->shouldBeCalledOnce()->willReturn(0);
+        $entityManager->refresh($token)->shouldBeCalledOnce();
+
+        $this->shouldThrow(InvalidResetTokenException::class)->during('update', [$token]);
+    }
+
+    /** Only a consumed token is claimed; any other change is an ordinary save. */
+    function it_saves_tokens_that_are_not_being_consumed(EntityManager $entityManager, EntityRepository $repository, UserResetToken $token)
+    {
+        $token->isUsed()->willReturn(false);
+        $repository->createQueryBuilder('r')->shouldNotBeCalled();
+        $entityManager->persist($token)->shouldBeCalledOnce();
+        $entityManager->flush($token)->shouldBeCalledOnce();
+
+        $this->update($token);
+    }
+
+    /** Require the conditional status transition for the exact reset token. */
+    private function expectClaim($repository, $queryBuilder, $query, $token): void
+    {
+        $token->isUsed()->willReturn(true);
+        $token->getId()->willReturn(17);
+        $repository->createQueryBuilder('r')->willReturn($queryBuilder);
+        $queryBuilder->update()->willReturn($queryBuilder);
+        $queryBuilder->set('r.status', ':used')->shouldBeCalledOnce()->willReturn($queryBuilder);
+        $queryBuilder->where('r.id = :id')->shouldBeCalledOnce()->willReturn($queryBuilder);
+        $queryBuilder->andWhere('r.status = :unused')->shouldBeCalledOnce()->willReturn($queryBuilder);
+        $queryBuilder->setParameter('id', 17)->shouldBeCalledOnce()->willReturn($queryBuilder);
+        $queryBuilder->setParameter('unused', UserResetTokenInterface::STATUS_UNUSED)->shouldBeCalledOnce()->willReturn($queryBuilder);
+        $queryBuilder->setParameter('used', UserResetTokenInterface::STATUS_USED)->shouldBeCalledOnce()->willReturn($queryBuilder);
+        $queryBuilder->getQuery()->willReturn($query);
     }
 }
