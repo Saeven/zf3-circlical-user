@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 return [
     'circlical' => [
         'user' => [
@@ -66,6 +68,12 @@ return [
                  */
                 'transient' => false,
 
+                // Idle timeout and absolute time since sign-in, in whole seconds (integers or digit strings).
+                // A cookie_duration of 0 means no idle timeout, so only max_session_age ends the session.
+                // The absolute limit must be positive. Anything else is rejected when the service is built.
+                // When max_session_age is omitted, it is the larger of cookie_duration and 2629743.
+                'cookie_duration' => 2629743,
+                'max_session_age' => 2629743,
 
                 /*
                  * Cookies should have the 'secure' flag set to this (accepts bool, or a closure for more advanced discovery)
@@ -97,7 +105,7 @@ return [
                     'validate_fingerprint' => true,
 
                     /*
-                     * Make sure that the request IP matches the verification IP
+                     * Match REMOTE_ADDR at issuance and redemption. Configure trusted proxy handling on the web server.
                      */
                     'validate_ip' => false,
 

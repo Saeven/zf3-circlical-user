@@ -29,6 +29,7 @@ See it running in the [ready-to-use Laminas MVC skeleton](https://github.com/Sae
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Authentication: login, logout, and registration](#authentication-login-logout-and-registration)
+- [Multi-step sign-in (2FA)](#multi-step-sign-in-2fa)
 - [Password reset (forgot password)](#password-reset-forgot-password)
 - [Password strength checking](#password-strength-checking)
 - [Roles](#roles)
@@ -51,6 +52,8 @@ See it running in the [ready-to-use Laminas MVC skeleton](https://github.com/Sae
   auto-scaling groups.
 - **Secure password storage** using PHP's native `password_hash()` / `password_verify()`, with
   automatic rehashing when the algorithm changes.
+- **Multi-step sign-in hooks**, so your application can require a second factor between the password
+  check and the session.
 - **Role-based access control (RBAC)** with hierarchical roles stored in your database.
 - **Guards** at the controller, action, and middleware level, configured in plain PHP arrays.
 - **Resource and action permissions (ACL)** for roles and individual users, e.g. *all
@@ -67,6 +70,7 @@ See it running in the [ready-to-use Laminas MVC skeleton](https://github.com/Sae
 
 | CirclicalUser | PHP             | Laminas MVC | Doctrine ORM |
 | ------------- | --------------- | ----------- | ------------ |
+| 2.x           | 8.2 – 8.4       | ^3.3        | ^2.10        |
 | 1.x           | 8.0.12 – 8.4    | ^3.3        | ^2.10        |
 
 Halite `~5.1 | ~5.2` (and therefore `ext-sodium`) is required.
@@ -84,6 +88,17 @@ Then follow the guide for your setup:
 - **Using your own storage?** Follow the [custom providers guide](INSTALL_CUSTOM.md).
 
 A sample Doctrine `User` entity is available in [`bundle/User.php.sample`](bundle/User.php.sample).
+
+### Upgrading from 1.x to 2.0
+
+- PHP 8.2 or later is required.
+- `authenticate()` throws `BadPasswordException` for every invalid login. It no longer throws
+  `NoSuchUserException` or `UserWithoutAuthenticationRecordException`.
+- Every user is signed out once, because the session cookie payload has changed. Deploy to all
+  servers together.
+- Custom reset token providers must claim tokens atomically in `update()`. See
+  [Password reset](#password-reset-forgot-password).
+- With `validate_ip` enabled, reset tokens bind to `REMOTE_ADDR` and forwarding headers are ignored.
 
 ## Authentication: login, logout, and registration
 
@@ -104,6 +119,10 @@ automatically:
 $user = $this->auth()->getIdentity();      // ?UserInterface
 $user = $this->auth()->requireIdentity();  // throws UserRequiredException if logged out
 ```
+
+Handle `BadPasswordException` for all invalid credentials, including unknown usernames, unknown email
+addresses and accounts without a password record. Applications that caught `NoSuchUserException` or
+`UserWithoutAuthenticationRecordException` on login should update their exception handling.
 
 ### Logout
 
@@ -133,6 +152,42 @@ To create the authentication record **without** logging the user in:
 $container->get(AuthenticationService::class)
     ->registerAuthenticationRecord($user, $username, $password);
 ```
+
+## Multi-step sign-in (2FA)
+
+Extend `CirclicalUser\Service\AuthenticationService` and **override its public `authenticate()`
+method**. The default implementation starts a session immediately after a valid password, and the
+controller plugin's `$this->auth()->authenticate()` forwards to it. Reject one-step login for every
+account that needs an additional factor. Calling `parent::authenticate()` for those accounts would
+skip the extra check.
+
+Register `CirclicalUser\Factory\Service\AuthenticationServiceFactory` under your subclass's fully
+qualified class name. Alias the base service and any custom service keys to that class, so the plugin
+and your application share the same instance. Registering the factory directly under any other name,
+such as `auth` or an interface name, emits an `E_USER_DEPRECATED` notice and builds the base service.
+**That fallback has no additional sign-in checks.** Abstract services are rejected.
+
+Use separate methods in the subclass to start and finish a multi-step login:
+
+1. Call protected `verifyCredentials($username, $password)`. It returns the authentication record and
+   upgrades the password hash when necessary. It leaves the session key, cookies and signed-in
+   identity alone.
+2. Let your application choose and verify any additional factors. Bind the pending check to the
+   verified account and browser, expire it and consume it once. Never retain the password.
+3. Only after all checks pass, call protected `establishSession($record)` for that account. Across
+   requests, resolve the record from the server-side challenge. Never use an account ID supplied by
+   the browser to select the record.
+
+### Which methods grant or restore a session?
+
+- `authenticate()` checks the password and starts a session. The plugin delegates to it.
+- `create()` registers a new account and signs it in directly, including through the plugin. It
+  bypasses `authenticate()`. For registrations that require a second factor, use
+  `registerAuthenticationRecord()` and complete your verification flow before granting a session.
+  Override or disable `create()` if those accounts can reach it.
+- `getIdentity()` restores an existing identity from validated cookies and can renew them.
+  `hasIdentity()` and the plugin's `requireIdentity()` also call it. These paths do not check a
+  password or call `authenticate()` again.
 
 ## Password reset (forgot password)
 
@@ -168,6 +223,16 @@ $authenticationService->changePasswordWithRecoveryToken($user, $tokenId, $tokenS
 
 Tokens expire after an hour and are single-use. Outstanding tokens are invalidated whenever a new
 one is issued. Too many requests throw `TooManyRecoveryAttemptsException`.
+
+With `validate_ip` enabled, both requests must have a valid, matching `REMOTE_ADDR`. Forwarding
+headers are ignored. Behind a reverse proxy, configure the web server to restore the client address
+only from trusted peers.
+
+The bundled Doctrine mapper claims a validated token before the password changes. Custom reset
+providers must implement the same guarantee in `update()` when the token is marked used: change only
+the matching unused row, and throw `InvalidResetTokenException` if the affected row count differs from
+one. A weak password leaves the token available. If password storage fails after a successful claim,
+the user must request a new token.
 
 ## Password strength checking
 
@@ -379,6 +444,17 @@ To write your own, implement [`DenyStrategyInterface`](src/Provider/DenyStrategy
 | `auth.secure_cookies`      | `Secure` flag. Accepts a bool, or a closure for runtime detection.      |
 | `auth.samesite_policy`     | `Strict`, `Lax` (default), or `None` (requires secure cookies).         |
 | `auth.transient`           | `true` to expire cookies when the browser session ends.                 |
+| `auth.cookie_duration`     | Sliding idle timeout in seconds. Default 2,629,743; `0` disables it.    |
+| `auth.max_session_age`     | Absolute limit in seconds since sign-in. Activity can't extend it.      |
+
+When `max_session_age` is omitted, it is the larger of `cookie_duration` and 2,629,743 seconds, so a
+longer idle window is never cut short, even when changed at runtime with
+`setAuthenticationCookieDuration()`. An explicit value is never stretched. It must be positive, and
+also applies to transient cookies. With a `cookie_duration` of `0`, only the absolute limit ends the
+session.
+
+**Upgrading from 1.x:** the session cookie payload has changed, so every user is signed out once.
+Deploy to all servers together.
 
 Generate a key with:
 
@@ -439,7 +515,7 @@ config. See [INSTALL_CUSTOM.md](INSTALL_CUSTOM.md).
 
 ### Does it support PHP 8.4?
 
-Yes. Version 1.x supports PHP 8.0.12 through 8.4.
+Yes. Version 2.x supports PHP 8.2 through 8.4.
 
 ## Security
 

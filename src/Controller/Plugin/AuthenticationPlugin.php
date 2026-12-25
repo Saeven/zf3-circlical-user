@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace CirclicalUser\Controller\Plugin;
 
 use CirclicalUser\Exception\BadPasswordException;
-use CirclicalUser\Exception\NoSuchUserException;
 use CirclicalUser\Exception\PersistedUserRequiredException;
 use CirclicalUser\Exception\UserRequiredException;
 use CirclicalUser\Provider\AuthenticationRecordInterface;
@@ -30,8 +29,7 @@ class AuthenticationPlugin extends AbstractPlugin
     /**
      * Pass me an email/username combo and I'll start the user session
      *
-     * @throws BadPasswordException
-     * @throws NoSuchUserException
+     * @throws BadPasswordException For invalid credentials, including an unknown username or email.
      */
     public function authenticate(string $email, string $pass): UserInterface
     {

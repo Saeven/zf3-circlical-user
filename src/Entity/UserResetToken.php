@@ -120,6 +120,12 @@ class UserResetToken implements UserResetTokenInterface
         return $this->id ?? 0;
     }
 
+    /** Whether the token has been marked for consumption. */
+    public function isUsed(): bool
+    {
+        return $this->status === self::STATUS_USED;
+    }
+
     public function setStatus(int $status): void
     {
         if (!in_array($status, [UserResetTokenInterface::STATUS_UNUSED, UserResetTokenInterface::STATUS_INVALID, UserResetTokenInterface::STATUS_USED], true)) {
@@ -141,7 +147,7 @@ class UserResetToken implements UserResetTokenInterface
         bool $validateFingerprint,
         bool $validateIp
     ): bool {
-        if ($this->token !== $checkToken) {
+        if ($this->status !== self::STATUS_UNUSED || $this->token !== $checkToken) {
             return false;
         }
 

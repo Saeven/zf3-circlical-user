@@ -26,6 +26,7 @@ use CirclicalUser\Provider\UserProviderInterface;
 use CirclicalUser\Provider\UserResetTokenInterface;
 use CirclicalUser\Provider\UserResetTokenProviderInterface;
 use Exception;
+use InvalidArgumentException;
 use Laminas\Http\PhpEnvironment\RemoteAddress;
 use LogicException;
 use ParagonIE\Halite\Alerts\InvalidKey;
@@ -39,24 +40,29 @@ use function array_values;
 use function base64_decode;
 use function base64_encode;
 use function count;
+use function ctype_digit;
 use function explode;
 use function filter_var;
 use function hash_equals;
 use function hash_hmac;
 use function is_numeric;
+use function max;
+use function min;
 use function password_hash;
 use function password_needs_rehash;
 use function password_verify;
 use function session_get_cookie_params;
 use function setcookie;
+use function sprintf;
 use function str_contains;
 use function strpos;
-use function substr_count;
 use function time;
 use function trim;
 
 use const FILTER_VALIDATE_EMAIL;
+use const FILTER_VALIDATE_IP;
 use const PASSWORD_DEFAULT;
+use const PHP_VERSION_ID;
 
 /**
  * Cookie-based authentication service that gives the option of using transient sessions.  It also allows
@@ -65,6 +71,14 @@ use const PASSWORD_DEFAULT;
  */
 class AuthenticationService
 {
+    /**
+     * Match PHP's default bcrypt work factor without hashing a dummy password on each request. PHP 8.4 raised the
+     * default cost from 10 to 12; a mismatch would let response times reveal which accounts exist.
+     */
+    private const DUMMY_PASSWORD_HASH = PHP_VERSION_ID >= 80400
+        ? '$2y$12$XQeONQjRwTx2CugLHEbl8O/ZD0wWSca4dyww/5z0Hiw/OY5LPt.Ui'
+        : '$2y$10$UuB.QNdAhvT3zFV7XPYkWeD61JtQPQo5ScqlHkoHOoUuPKidhODBq';
+
     /**
      * User cookie, which is verified by COOKIE_VERIFY_A, and contains the name of a randomly generated cookie
      */
@@ -135,9 +149,20 @@ class AuthenticationService
     private string $sameSite;
 
     /**
-     * Configure the amount of time added to 'now', for cookie expiry
+     * Idle timeout in seconds, added to 'now' for cookie expiry. Zero means no idle timeout.
      */
     private int $authenticationCookieDuration;
+
+    /**
+     * Maximum elapsed seconds since the original sign-in, including active sessions. Null when not explicitly
+     * configured; the effective limit then follows the cookie duration, see getMaxSessionAge().
+     */
+    private ?int $maxSessionAge;
+
+    public const DEFAULT_MAX_SESSION_AGE = 2629743;
+
+    /** Seconds a cookie timestamp may run ahead of this server's clock, to absorb drift between nodes. */
+    private const CLOCK_SKEW_TOLERANCE = 60;
 
     /**
      * @param ?UserResetTokenProviderInterface $resetTokenProvider If not null, permit password reset
@@ -148,6 +173,8 @@ class AuthenticationService
      * @param bool $validateFingerprint If password reset is enabled, do we validate the browser fingerprint?
      * @param bool $validateIp If password reset is enabled, do we validate the user IP address?
      * @param string $sameSite Should be one of 'None', 'Lax' or 'Strict'.
+     * @param ?int $maxSessionAge Absolute limit in seconds, independent of cookie renewal. When null, the larger of the
+     *                            cookie duration and DEFAULT_MAX_SESSION_AGE.
      */
     public function __construct(
         AuthenticationProviderInterface $authenticationProvider,
@@ -160,8 +187,14 @@ class AuthenticationService
         bool $validateFingerprint,
         bool $validateIp,
         string $sameSite,
-        int $authenticationCookieDuration
+        int $authenticationCookieDuration,
+        ?int $maxSessionAge = null
     ) {
+        if ($maxSessionAge !== null && $maxSessionAge <= 0) {
+            throw new InvalidArgumentException('max_session_age must be a positive number of seconds.');
+        }
+
+        $this->maxSessionAge = $maxSessionAge;
         $this->identity = null;
         $this->authenticationProvider = $authenticationProvider;
         $this->userProvider = $userProvider;
@@ -173,7 +206,7 @@ class AuthenticationService
         $this->validateFingerprint = $validateFingerprint;
         $this->validateIp = $validateIp;
         $this->sameSite = $sameSite;
-        $this->authenticationCookieDuration = $authenticationCookieDuration;
+        $this->setAuthenticationCookieDuration($authenticationCookieDuration);
     }
 
     /**
@@ -216,51 +249,62 @@ class AuthenticationService
     }
 
     /**
-     * Passed in by a successful form submission, should set proper auth cookies if the identity verifies.
-     * The login should work with both username, and email address.
+     * Sign in immediately with a username or email and password. Subclasses requiring another factor
+     * must override this method, which is also called by AuthenticationPlugin::authenticate().
      *
-     * @throws BadPasswordException Thrown when the password doesn't work.
-     * @throws NoSuchUserException Thrown when the user can't be identified.
-     * @throws UserWithoutAuthenticationRecordException If a user was found by email, yet had no matching authentication record.
+     * @throws BadPasswordException For invalid credentials, including an unknown username or email.
      * @throws AuthenticationDataException Can be thrown if your database isn't properly structured, e.g. distinct emails.
      */
     public function authenticate(string $username, string $password): User
+    {
+        return $this->establishSession($this->verifyCredentials($username, $password));
+    }
+
+    /**
+     * Check the password and upgrade its hash without starting a session. Subclasses can require
+     * another factor before calling establishSession() for the verified account.
+     */
+    final protected function verifyCredentials(string $username, string $password): AuthenticationRecordInterface
     {
         $auth = $this->authenticationProvider->findByUsername($username);
 
         if (!$auth && filter_var($username, FILTER_VALIDATE_EMAIL)) {
             if ($user = $this->userProvider->findByEmail($username)) {
-                if (!$auth = $user->getAuthenticationRecord()) {
-                    throw new UserWithoutAuthenticationRecordException();
-                }
-
-                // should never happen, but here to protect implementations
-                if ($auth->getUser() !== $user) {
+                $auth = $user->getAuthenticationRecord();
+                if ($auth && $auth->getUser() !== $user) {
                     throw new AuthenticationDataException();
                 }
             }
         }
 
-        if (!$auth) {
-            throw new NoSuchUserException();
+        // Do one password check for every login attempt. A dummy hash can never grant a session.
+        $hash = $auth ? $auth->getHash() : self::DUMMY_PASSWORD_HASH;
+        if (!password_verify($password, $hash) || !$auth) {
+            throw new BadPasswordException();
         }
 
-        if (password_verify($password, $auth->getHash())) {
-            // might have been discovered earlier
-            $user = $auth->getUser();
-            $this->resetAuthenticationKey($auth);
-            $this->setSessionCookies($auth);
-            $this->setIdentity($user);
-
-            if (password_needs_rehash($auth->getHash(), PASSWORD_DEFAULT)) {
-                $auth->setHash(password_hash($password, PASSWORD_DEFAULT));
-                $this->authenticationProvider->update($auth);
-            }
-
-            return $user;
+        if (password_needs_rehash($hash, PASSWORD_DEFAULT)) {
+            $auth->setHash(password_hash($password, PASSWORD_DEFAULT));
+            $this->authenticationProvider->update($auth);
         }
 
-        throw new BadPasswordException();
+        return $auth;
+    }
+
+    /**
+     * Grant a session for this record without checking credentials or proof of a previous check.
+     * The subclass must verify every required factor for the same account. Across requests, resolve
+     * the record from a trusted, single-use challenge bound to the verified account and browser.
+     * Never select the account from a client-supplied user ID.
+     */
+    final protected function establishSession(AuthenticationRecordInterface $auth): User
+    {
+        $user = $auth->getUser();
+        $this->resetAuthenticationKey($auth);
+        $this->setSessionCookies($auth);
+        $this->setIdentity($user);
+
+        return $user;
     }
 
     /**
@@ -298,16 +342,20 @@ class AuthenticationService
      *
      * @throws InvalidKey
      */
-    private function setSessionCookies(AuthenticationRecordInterface $authentication): void
+    private function setSessionCookies(AuthenticationRecordInterface $authentication, ?int $startedAt = null): void
     {
         $systemKey = new EncryptionKey($this->systemEncryptionKey);
         $sessionKey = new HiddenString($authentication->getRawSessionKey());
         $userKey = new EncryptionKey($sessionKey);
         $hashCookieName = hash_hmac('sha256', $sessionKey->getString() . $authentication->getUsername(), $systemKey->getRawKeyMaterial());
         $userTuple = base64_encode(Crypto::encrypt(new HiddenString($authentication->getUserId() . ':' . $hashCookieName), $systemKey));
-        $hashCookieContents = base64_encode(Crypto::encrypt(new HiddenString(time() . ':' . $authentication->getUserId() . ':' . $authentication->getUsername()), $userKey));
+        $now = time();
+        // A node whose clock runs behind must not issue a payload that starts after it was issued.
+        $startedAt = min($startedAt ?? $now, $now);
+        $payload = sprintf('%d:%d:%s:%s', $startedAt, $now, $authentication->getUserId(), $authentication->getUsername());
+        $hashCookieContents = base64_encode(Crypto::encrypt(new HiddenString($payload), $userKey));
 
-        $expiry = $this->transient ? 0 : time() + $this->authenticationCookieDuration;
+        $expiry = $this->cookieExpiry($now, $startedAt);
 
         //
         // 1 - Set the cookie that contains the user ID, and hash cookie name
@@ -354,6 +402,22 @@ class AuthenticationService
             $expiry,
             false
         );
+    }
+
+    /**
+     * Browser expiry for the session cookies. Transient cookies end with the browser session. Persistent cookies
+     * last for the idle window, capped at the absolute deadline. A cookie duration of zero means no idle timeout,
+     * so only the absolute deadline applies.
+     */
+    private function cookieExpiry(int $now, int $startedAt): int
+    {
+        if ($this->transient) {
+            return 0;
+        }
+
+        $deadline = $startedAt + $this->getMaxSessionAge();
+
+        return $this->authenticationCookieDuration === 0 ? $deadline : min($now + $this->authenticationCookieDuration, $deadline);
     }
 
     /**
@@ -465,18 +529,22 @@ class AuthenticationService
             // 3. Decrypt the hash cookie with the user key
             //
             $hashedCookieContents = Crypto::decrypt(base64_decode($_COOKIE[$hashCookieName]), $userKey)->getString();
-            if (!(substr_count($hashedCookieContents, ':') === 2)) {
+            $fields = explode(':', $hashedCookieContents, 4);
+            if (count($fields) !== 4) {
                 throw new AuthenticationDataException();
             }
 
-            [$issuedAt, $hashedUserId, $hashedUsername] = explode(':', $hashedCookieContents);
-
-            // The browser expiry is advisory; enforce the configured lifetime server-side so that a copied
-            // cookie set cannot be replayed after it should have expired.
-            if ($this->authenticationCookieDuration > 0) {
-                if (!is_numeric($issuedAt) || time() - (int) $issuedAt > $this->authenticationCookieDuration) {
-                    throw new AuthenticationDataException();
-                }
+            [$startedAt, $issuedAt, $hashedUserId, $hashedUsername] = $fields;
+            $now = time();
+            if (
+                !ctype_digit($startedAt)
+                || !ctype_digit($issuedAt)
+                || (int) $startedAt > (int) $issuedAt
+                || (int) $issuedAt > $now + self::CLOCK_SKEW_TOLERANCE
+                || $now - (int) $startedAt >= $this->getMaxSessionAge()
+                || ($this->authenticationCookieDuration > 0 && $now - (int) $issuedAt >= $this->authenticationCookieDuration)
+            ) {
+                throw new AuthenticationDataException();
             }
 
             if ($hashedUserId !== $cookieUserId) {
@@ -495,9 +563,9 @@ class AuthenticationService
             $user = $auth->getUser();
             $this->setIdentity($user);
 
-            // these could be limited duration cookies, in which case, they must be renewed
+            // Renew the idle window without moving the absolute sign-in deadline.
             if ($this->authenticationCookieDuration !== 0) {
-                $this->setSessionCookies($auth);
+                $this->setSessionCookies($auth, (int) $startedAt);
             }
 
             return $this->identity;
@@ -551,10 +619,13 @@ class AuthenticationService
             throw new UserWithoutAuthenticationRecordException();
         }
 
-        $hash = password_hash($newPassword, PASSWORD_DEFAULT);
-        $auth->setHash($hash);
+        $this->replacePassword($auth, $newPassword);
+    }
+
+    private function replacePassword(AuthenticationRecordInterface $auth, string $newPassword): void
+    {
+        $auth->setHash(password_hash($newPassword, PASSWORD_DEFAULT));
         $this->resetAuthenticationKey($auth);
-        $this->authenticationProvider->update($auth);
     }
 
     /**
@@ -678,12 +749,28 @@ class AuthenticationService
         $this->identity = null;
     }
 
+    /** Use the web server's peer address at both ends of recovery. Ignore client-supplied forwarding headers. */
+    private function recoveryIpAddress(): string
+    {
+        $address = (new RemoteAddress())->getIpAddress();
+        if (filter_var($address, FILTER_VALIDATE_IP) === false) {
+            if ($this->validateIp) {
+                throw new InvalidResetTokenException('A valid client IP address is required for password recovery.');
+            }
+
+            return '';
+        }
+
+        return $address;
+    }
+
     /**
      * Forgot-password mechanisms are a potential back door; but they're needed.  This only takes care
      * of hash generation.
      *
      * @throws NoSuchUserException
      * @throws PasswordResetProhibitedException
+     * @throws InvalidResetTokenException When IP validation is enabled and the client address is unavailable.
      * @throws TooManyRecoveryAttemptsException
      */
     public function createRecoveryToken(User $user): UserResetToken
@@ -701,11 +788,10 @@ class AuthenticationService
             throw new TooManyRecoveryAttemptsException();
         }
 
+        $address = $this->recoveryIpAddress();
         $this->resetTokenProvider->invalidateUnusedTokens($auth);
 
-        $remote = new RemoteAddress();
-        $remote->setUseProxy(true);
-        $token = new UserResetToken($auth, $remote->getIpAddress());
+        $token = new UserResetToken($auth, $address);
         $this->resetTokenProvider->save($token);
 
         return $token;
@@ -728,29 +814,44 @@ class AuthenticationService
             throw new UserWithoutAuthenticationRecordException();
         }
 
-        $remote = new RemoteAddress();
-        $remote->setUseProxy(true);
-
         $resetToken = $this->resetTokenProvider->get($tokenId);
         if (!$resetToken) {
             throw new InvalidResetTokenException();
         }
 
-        if (!$resetToken->isValid($auth, $token, $remote->getIpAddress(), $this->validateFingerprint, $this->validateIp)) {
+        if (!$resetToken->isValid($auth, $token, $this->recoveryIpAddress(), $this->validateFingerprint, $this->validateIp)) {
             throw new InvalidResetTokenException();
         }
 
-        $this->resetPassword($user, $newPassword);
+        // Reject weak passwords before consuming a valid token. A lost claim must leave credentials untouched.
+        $this->enforcePasswordStrength($newPassword, $user);
         $resetToken->setStatus(UserResetTokenInterface::STATUS_USED);
         $this->resetTokenProvider->update($resetToken);
+        $this->replacePassword($auth, $newPassword);
     }
 
     /**
      * Allow the override of the authentication cookies' durations.  Though this should be set via factory,
      * this is to help with cache/database-based configurations that may need it.
+     *
+     * @param int $authenticationCookieDuration Idle timeout in seconds. Zero means no idle timeout.
+     * @throws InvalidArgumentException For a negative duration.
      */
     public function setAuthenticationCookieDuration(int $authenticationCookieDuration): void
     {
+        if ($authenticationCookieDuration < 0) {
+            throw new InvalidArgumentException('cookie_duration must be zero or a positive number of seconds.');
+        }
+
         $this->authenticationCookieDuration = $authenticationCookieDuration;
+    }
+
+    /**
+     * The absolute session limit in effect. An explicitly configured limit always applies. Otherwise the default
+     * stretches to the current cookie duration, however that was set, so a longer idle window is never cut short.
+     */
+    public function getMaxSessionAge(): int
+    {
+        return $this->maxSessionAge ?? max(self::DEFAULT_MAX_SESSION_AGE, $this->authenticationCookieDuration);
     }
 }
