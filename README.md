@@ -326,7 +326,10 @@ Laminas cache is wired in a strange way, and might attempt to install a ton of p
   },
 ```
 
-What's more, since you are using this library, you probably aren't using `laminas/laminas-authentication`, which is also installed by doctrine-module. You can go ahead and throw this line into your replace block as well:
+`doctrine-module` also installs `laminas/laminas-authentication`, which this library does not use. **On PHP 7.4 to 8.1,
+recent Composer versions refuse to install it**, because its fixes for two security advisories need PHP 8.2 or later. If
+your application does not use `laminas-authentication`, or the authentication adapter in `doctrine-module`, add this line to
+the replace block in your application's `composer.json`:
 
 ```
 "laminas/laminas-authentication": "*",

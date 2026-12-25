@@ -77,7 +77,7 @@ class UserResetToken implements UserResetTokenInterface
     private $request_time;
 
     /**
-     * @ORM\Column(type="string", length=16, options={"fixed":true})
+     * @ORM\Column(type="string", length=46, options={"fixed":true})
      *
      * @var string
      */

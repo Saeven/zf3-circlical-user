@@ -82,7 +82,9 @@
         "GHSA-rxgm-hh29-q32m": "laminas-http client cookie scoping. Fixed releases need PHP 8.1+. This library does not use Laminas\\Http\\Client.",
         "GHSA-3gxg-2725-584x": "laminas-http client auth on redirect. Fixed releases need PHP 8.1+. This library does not use Laminas\\Http\\Client.",
         "GHSA-f2f7-8c6f-xq76": "laminas-cache CaptureCache path traversal. Fixed releases need PHP 8.2+. Transitive through doctrine-module; this library does not use CaptureCache.",
-        "GHSA-322h-373j-vqfm": "laminas-filter DecompressArchive tar symlinks. Fixed releases need newer PHP. Transitive through laminas-inputfilter; this library does not extract archives."
+        "GHSA-322h-373j-vqfm": "laminas-filter DecompressArchive tar symlinks. Fixed releases need newer PHP. Transitive through laminas-inputfilter; this library does not extract archives.",
+        "GHSA-8wq4-6rff-qgqv": "laminas-authentication ApacheResolver pass-the-hash. Fixed releases need PHP 8.2+. Transitive through doctrine-module; this library does not use laminas-authentication.",
+        "GHSA-75p3-x284-4m6w": "laminas-authentication HTTP Digest replay. Fixed releases need PHP 8.2+. Transitive through doctrine-module; this library does not use laminas-authentication."
       }
     }
   }

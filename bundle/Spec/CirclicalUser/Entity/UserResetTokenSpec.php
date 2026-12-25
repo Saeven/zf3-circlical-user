@@ -148,4 +148,13 @@ class UserResetTokenSpec extends ObjectBehavior
             [$authenticationRecord, $staleToken, '10.10.1.1', true, true]
         );
     }
+
+    public function it_maps_an_ip_column_wide_enough_for_ipv6(): void
+    {
+        $property = new \ReflectionProperty(UserResetToken::class, 'request_ip_address');
+        $column = (new \Doctrine\Common\Annotations\AnnotationReader())->getPropertyAnnotation($property, \Doctrine\ORM\Mapping\Column::class);
+        if (!$column || $column->length < strlen('ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255')) {
+            throw new \RuntimeException('The request_ip_address column cannot store every IPv6 address');
+        }
+    }
 }
