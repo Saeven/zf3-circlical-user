@@ -70,6 +70,7 @@ See it running in the [ready-to-use Laminas MVC skeleton](https://github.com/Sae
 
 | CirclicalUser | PHP             | Laminas MVC | Doctrine ORM |
 | ------------- | --------------- | ----------- | ------------ |
+| 2.x           | 8.2 – 8.4       | ^3.3        | ^2.10        |
 | 1.x           | 8.0.12 – 8.4    | ^3.3        | ^2.10        |
 
 Halite `~5.1 | ~5.2` (and therefore `ext-sodium`) is required.
@@ -87,6 +88,17 @@ Then follow the guide for your setup:
 - **Using your own storage?** Follow the [custom providers guide](INSTALL_CUSTOM.md).
 
 A sample Doctrine `User` entity is available in [`bundle/User.php.sample`](bundle/User.php.sample).
+
+### Upgrading from 1.x to 2.0
+
+- PHP 8.2 or later is required.
+- `authenticate()` throws `BadPasswordException` for every invalid login. It no longer throws
+  `NoSuchUserException` or `UserWithoutAuthenticationRecordException`.
+- Every user is signed out once, because the session cookie payload has changed. Deploy to all
+  servers together.
+- Custom reset token providers must claim tokens atomically in `update()`. See
+  [Password reset](#password-reset-forgot-password).
+- With `validate_ip` enabled, reset tokens bind to `REMOTE_ADDR` and forwarding headers are ignored.
 
 ## Authentication: login, logout, and registration
 
@@ -441,7 +453,7 @@ longer idle window is never cut short, even when changed at runtime with
 also applies to transient cookies. With a `cookie_duration` of `0`, only the absolute limit ends the
 session.
 
-**Upgrading from 1.0.0:** the session cookie payload has changed, so every user is signed out once.
+**Upgrading from 1.x:** the session cookie payload has changed, so every user is signed out once.
 Deploy to all servers together.
 
 Generate a key with:
@@ -503,7 +515,7 @@ config. See [INSTALL_CUSTOM.md](INSTALL_CUSTOM.md).
 
 ### Does it support PHP 8.4?
 
-Yes. Version 1.x supports PHP 8.0.12 through 8.4.
+Yes. Version 2.x supports PHP 8.2 through 8.4.
 
 ## Security
 

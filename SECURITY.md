@@ -8,14 +8,15 @@ responsible disclosure.
 
 | Version | Supported          |
 | ------- | ------------------ |
+| 2.x     | :white_check_mark: |
 | 1.x     | :white_check_mark: |
 | < 1.0   | :x:                |
 
-Supported PHP versions for 1.x match the `php` constraint in `composer.json`
-(currently 8.0 – 8.4).
+Supported PHP versions for 2.x match the `php` constraint in `composer.json`
+(currently 8.2 – 8.4).
 
 From 1.0 onward, this project follows [semantic versioning](https://semver.org/).
-Security fixes ship as patch releases, so staying within `^1.0` is safe.
+Security fixes ship as patch releases, so staying within `^2.0` is safe.
 
 ## Reporting a Vulnerability
 
