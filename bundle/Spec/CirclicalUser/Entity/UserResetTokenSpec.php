@@ -16,6 +16,7 @@ use ParagonIE\Halite\HiddenString;
 use ParagonIE\Halite\Symmetric\Crypto;
 use ParagonIE\Halite\Symmetric\EncryptionKey;
 use ParagonIE\Halite\KeyFactory;
+use Doctrine\ORM\Mapping\Column;
 use PhpSpec\ObjectBehavior;
 use Prophecy\Argument;
 
@@ -214,5 +215,15 @@ class UserResetTokenSpec extends ObjectBehavior
             'isValid',
             [$authenticationRecord, $staleToken, '10.10.1.1', true, true]
         );
+    }
+
+    public function it_maps_an_ip_column_wide_enough_for_ipv6(): void
+    {
+        $property = new \ReflectionProperty(UserResetToken::class, 'request_ip_address');
+        $column = ($property->getAttributes(Column::class)[0] ?? null)?->newInstance();
+        // the longest textual IPv6 address embeds an IPv4 address
+        if (!$column || $column->length < strlen('ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255')) {
+            throw new \RuntimeException('The request_ip_address column cannot store every IPv6 address');
+        }
     }
 }
