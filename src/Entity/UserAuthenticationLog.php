@@ -41,7 +41,7 @@ class UserAuthenticationLog
     private $auth_time;
 
     /**
-     * @ORM\Column(type="string", nullable=true, length=16, options={"fixed"=true});
+     * @ORM\Column(type="string", nullable=true, length=46, options={"fixed"=true});
      *
      * @var string
      */
